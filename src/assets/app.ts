@@ -1,0 +1,1587 @@
+import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
+
+const RECONNECT_DELAY_MS = 1000;
+const TERMINAL_BACKGROUND = '#000000';
+const TERMINAL_FOREGROUND = '#e5e7eb';
+const TERMINAL_FONT_SIZE = 14;
+const TERMINAL_SYMBOL_FONT_FAMILY = '"Symbols Nerd Font Mono"';
+const TERMINAL_FONT_FAMILY =
+  `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", ${TERMINAL_SYMBOL_FONT_FAMILY}, monospace`;
+const MOBILE_PHONE_MAX_EDGE_PX = 900;
+const MOBILE_KEYBOARD_OPEN_THRESHOLD_PX = 120;
+const MOBILE_REPEAT_INITIAL_DELAY_MS = 325;
+const MOBILE_REPEAT_INTERVAL_MS = 70;
+const LANDSCAPE_OPEN_STORAGE_KEY = 'ghostty-web-cli.mobile.landscape-open';
+const PREFIX_PRESET_STORAGE_KEY = 'ghostty-web-cli.mobile.tmux-prefix';
+
+export type Orientation = 'portrait' | 'landscape';
+export type MobileMode = 'closed' | 'open' | 'fallback';
+export type ModifierMode = 'off' | 'armed' | 'locked';
+export type ModifierName = 'ctrl' | 'alt' | 'shift';
+export type KeyboardLayer = 'alpha' | 'symbols' | 'tmux';
+export type TmuxPrefixPreset = 'ctrl-a' | 'ctrl-b' | 'ctrl-space';
+
+const MODIFIER_NAMES = ['ctrl', 'alt', 'shift'] as const;
+const LAYER_NAMES = ['alpha', 'symbols', 'tmux'] as const;
+
+interface KeyboardKeyDefinition {
+  key: string;
+  code: string;
+}
+
+const SPECIAL_KEY_DEFINITIONS = {
+  escape: { key: 'Escape', code: 'Escape' },
+  tab: { key: 'Tab', code: 'Tab' },
+  enter: { key: 'Enter', code: 'Enter' },
+  backspace: { key: 'Backspace', code: 'Backspace' },
+  home: { key: 'Home', code: 'Home' },
+  end: { key: 'End', code: 'End' },
+  'page-up': { key: 'PageUp', code: 'PageUp' },
+  'page-down': { key: 'PageDown', code: 'PageDown' },
+  'arrow-up': { key: 'ArrowUp', code: 'ArrowUp' },
+  'arrow-down': { key: 'ArrowDown', code: 'ArrowDown' },
+  'arrow-left': { key: 'ArrowLeft', code: 'ArrowLeft' },
+  'arrow-right': { key: 'ArrowRight', code: 'ArrowRight' },
+} as const;
+
+export type SpecialKeyAction = keyof typeof SPECIAL_KEY_DEFINITIONS;
+
+const SPECIAL_KEY_BY_KEY: Partial<Record<string, SpecialKeyAction>> = {
+  Escape: 'escape',
+  Tab: 'tab',
+  Enter: 'enter',
+  Backspace: 'backspace',
+  Home: 'home',
+  End: 'end',
+  PageUp: 'page-up',
+  PageDown: 'page-down',
+  ArrowUp: 'arrow-up',
+  ArrowDown: 'arrow-down',
+  ArrowLeft: 'arrow-left',
+  ArrowRight: 'arrow-right',
+};
+
+const REPEATABLE_SPECIAL_KEYS = new Set<SpecialKeyAction>([
+  'backspace',
+  'home',
+  'end',
+  'page-up',
+  'page-down',
+  'arrow-up',
+  'arrow-down',
+  'arrow-left',
+  'arrow-right',
+]);
+
+const TMUX_PANE_DIRECTION_SEQUENCES = {
+  'pane-left': '\u001b[D',
+  'pane-up': '\u001b[A',
+  'pane-down': '\u001b[B',
+  'pane-right': '\u001b[C',
+} as const;
+
+const TMUX_ACTION_DEFINITIONS = {
+  prefix: { label: 'Prefix', sequence: '', ariaLabel: 'Send tmux prefix' },
+  'split-horizontal': { label: 'Split H', sequence: '"', ariaLabel: 'Split tmux pane horizontally' },
+  'split-vertical': { label: 'Split V', sequence: '%', ariaLabel: 'Split tmux pane vertically' },
+  'pane-left': { label: '←', sequence: TMUX_PANE_DIRECTION_SEQUENCES['pane-left'], ariaLabel: 'Pane left' },
+  'pane-up': { label: '↑', sequence: TMUX_PANE_DIRECTION_SEQUENCES['pane-up'], ariaLabel: 'Pane up' },
+  'pane-down': { label: '↓', sequence: TMUX_PANE_DIRECTION_SEQUENCES['pane-down'], ariaLabel: 'Pane down' },
+  'pane-right': { label: '→', sequence: TMUX_PANE_DIRECTION_SEQUENCES['pane-right'], ariaLabel: 'Pane right' },
+  'pane-next': { label: 'Pane', sequence: 'o', ariaLabel: 'Next tmux pane' },
+  'window-list': { label: 'Wins', sequence: 'w', ariaLabel: 'List tmux windows' },
+  'new-window': { label: 'New', sequence: 'c', ariaLabel: 'Create tmux window' },
+  'copy-mode': { label: 'Copy', sequence: '[', ariaLabel: 'Enter tmux copy mode' },
+  'window-prev': { label: 'Win ←', sequence: 'p', ariaLabel: 'Previous tmux window' },
+  'window-next': { label: 'Win →', sequence: 'n', ariaLabel: 'Next tmux window' },
+  'window-last': { label: 'Last', sequence: 'l', ariaLabel: 'Last tmux window' },
+  'detach-client': { label: 'Detach', sequence: 'd', ariaLabel: 'Detach tmux client' },
+} as const;
+
+export type TmuxAction = keyof typeof TMUX_ACTION_DEFINITIONS;
+
+const DEFAULT_MODIFIER_STATE: ModifierState = {
+  ctrl: 'off',
+  alt: 'off',
+  shift: 'off',
+};
+
+const DEFAULT_MOBILE_PREFERENCES: MobileKeyboardPreferences = {
+  landscapeOpen: true,
+  prefixPreset: 'ctrl-space',
+};
+
+export interface ModifierState {
+  ctrl: ModifierMode;
+  alt: ModifierMode;
+  shift: ModifierMode;
+}
+
+export interface MobileDeviceSnapshot {
+  maxTouchPoints: number;
+  coarsePointer: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export interface OrientationSnapshot {
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export interface ViewportSnapshot {
+  maxViewportHeight: number;
+  viewportHeight: number;
+}
+
+export interface ViewportState {
+  maxViewportHeight: number;
+  viewportHeight: number;
+  keyboardOpen: boolean;
+}
+
+export interface MobileKeyboardPreferences {
+  landscapeOpen: boolean;
+  prefixPreset: TmuxPrefixPreset;
+}
+
+export interface MobileKeyboardState {
+  enabled: boolean;
+  orientation: Orientation;
+  portraitOpen: boolean;
+  landscapeOpen: boolean;
+  fallbackActive: boolean;
+  activeLayer: KeyboardLayer;
+  modifierState: ModifierState;
+  prefixPreset: TmuxPrefixPreset;
+}
+
+export interface TextKeyDefinition {
+  normal: string;
+  shifted?: string;
+  label?: string;
+  className?: string;
+  ariaLabel?: string;
+}
+
+export interface ResolvedTextKey {
+  output: string;
+  label: string;
+  ariaLabel?: string;
+}
+
+export type RepeatableInput =
+  | { kind: 'text' }
+  | { kind: 'special'; action: SpecialKeyAction }
+  | { kind: 'tmux'; action: TmuxAction };
+
+type DeckKeyDefinition =
+  | ({ kind: 'text' } & TextKeyDefinition)
+  | {
+      kind: 'special';
+      action: SpecialKeyAction;
+      label: string;
+      className?: string;
+      ariaLabel?: string;
+    }
+  | {
+      kind: 'tmux';
+      action: TmuxAction;
+      label?: string;
+      className?: string;
+      ariaLabel?: string;
+    };
+
+type LayerLayout = readonly (readonly DeckKeyDefinition[])[];
+
+interface MobileControllerOptions {
+  appRoot: HTMLElement;
+  terminalRoot: HTMLElement;
+  terminal: Terminal;
+  fitAddon: FitAddon;
+  sendData: (data: string) => void;
+}
+
+interface SyntheticKeyRequest extends KeyboardKeyDefinition {
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+}
+
+type MobileDispatch =
+  | { kind: 'modifier'; modifier: ModifierName }
+  | { kind: 'special'; action: SpecialKeyAction }
+  | { kind: 'tmux'; action: TmuxAction }
+  | { kind: 'text'; text: string }
+  | { kind: 'fallback' };
+
+interface ActiveRepeat {
+  dispatch: Extract<MobileDispatch, { kind: 'special' | 'tmux' | 'text' }>;
+  timeoutId: number;
+  intervalId: number | null;
+}
+
+function letterKey(letter: string): DeckKeyDefinition {
+  return { kind: 'text', normal: letter, shifted: letter.toUpperCase() };
+}
+
+function textKey(normal: string, shifted?: string, options: Omit<TextKeyDefinition, 'normal' | 'shifted'> = {}): DeckKeyDefinition {
+  return {
+    kind: 'text',
+    normal,
+    shifted,
+    ...options,
+  };
+}
+
+function actionKey(
+  action: SpecialKeyAction,
+  label: string,
+  options: { className?: string; ariaLabel?: string } = {},
+): DeckKeyDefinition {
+  return {
+    kind: 'special',
+    action,
+    label,
+    className: options.className,
+    ariaLabel: options.ariaLabel,
+  };
+}
+
+function tmuxKey(action: TmuxAction, options: { label?: string; className?: string; ariaLabel?: string } = {}): DeckKeyDefinition {
+  const definition = TMUX_ACTION_DEFINITIONS[action];
+  return {
+    kind: 'tmux',
+    action,
+    label: options.label ?? definition.label,
+    className: options.className ?? 'mobile-key--tmux',
+    ariaLabel: options.ariaLabel ?? definition.ariaLabel,
+  };
+}
+
+const LAYER_LAYOUTS: Record<KeyboardLayer, LayerLayout> = {
+  alpha: [
+    [
+      letterKey('q'),
+      letterKey('w'),
+      letterKey('e'),
+      letterKey('r'),
+      letterKey('t'),
+      letterKey('y'),
+      letterKey('u'),
+      letterKey('i'),
+      letterKey('o'),
+      letterKey('p'),
+    ],
+    [
+      letterKey('a'),
+      letterKey('s'),
+      letterKey('d'),
+      letterKey('f'),
+      letterKey('g'),
+      letterKey('h'),
+      letterKey('j'),
+      letterKey('k'),
+      letterKey('l'),
+      actionKey('backspace', '⌫', { ariaLabel: 'Backspace' }),
+    ],
+    [
+      letterKey('z'),
+      letterKey('x'),
+      letterKey('c'),
+      letterKey('v'),
+      letterKey('b'),
+      letterKey('n'),
+      letterKey('m'),
+      textKey(';', ':'),
+      textKey('/', '?'),
+      actionKey('enter', '↵', { ariaLabel: 'Enter' }),
+    ],
+    [
+      textKey(',', '<'),
+      textKey('.', '>'),
+      textKey(' ', ' ', { label: 'Space', className: 'mobile-key--space', ariaLabel: 'Space' }),
+      actionKey('arrow-left', '←', { ariaLabel: 'Arrow left' }),
+      actionKey('arrow-down', '↓', { ariaLabel: 'Arrow down' }),
+      actionKey('arrow-up', '↑', { ariaLabel: 'Arrow up' }),
+      actionKey('arrow-right', '→', { ariaLabel: 'Arrow right' }),
+    ],
+  ],
+  symbols: [
+    [
+      textKey('1', '!'),
+      textKey('2', '@'),
+      textKey('3', '#'),
+      textKey('4', '$'),
+      textKey('5', '%'),
+      textKey('6', '^'),
+      textKey('7', '&'),
+      textKey('8', '*'),
+      textKey('9', '('),
+      textKey('0', ')'),
+    ],
+    [
+      textKey('[', '{'),
+      textKey(']', '}'),
+      textKey('\\', '|'),
+      textKey('=', '+'),
+      textKey('-', '_'),
+      textKey(';', ':'),
+      textKey("'", '"'),
+      textKey('/', '?'),
+      textKey('`', '~'),
+      actionKey('backspace', '⌫', { ariaLabel: 'Backspace' }),
+    ],
+    [
+      textKey('(', '<'),
+      textKey(')', '>'),
+      textKey('$', '$'),
+      textKey('%', '%'),
+      textKey('&', '&'),
+      textKey('*', '*'),
+      textKey('+', '+'),
+      textKey('#', '#'),
+      textKey('?', '?'),
+      actionKey('enter', '↵', { ariaLabel: 'Enter' }),
+    ],
+    [
+      textKey('@', '@'),
+      textKey('!', '!'),
+      textKey(' ', ' ', { label: 'Space', className: 'mobile-key--space', ariaLabel: 'Space' }),
+      actionKey('arrow-left', '←', { ariaLabel: 'Arrow left' }),
+      actionKey('arrow-down', '↓', { ariaLabel: 'Arrow down' }),
+      actionKey('arrow-up', '↑', { ariaLabel: 'Arrow up' }),
+      actionKey('arrow-right', '→', { ariaLabel: 'Arrow right' }),
+    ],
+  ],
+  tmux: [
+    [tmuxKey('pane-left'), tmuxKey('pane-up'), tmuxKey('pane-down'), tmuxKey('pane-right'), tmuxKey('pane-next')],
+    [tmuxKey('window-prev'), tmuxKey('window-next'), tmuxKey('window-last'), tmuxKey('window-list')],
+    [tmuxKey('split-horizontal'), tmuxKey('split-vertical'), tmuxKey('new-window'), tmuxKey('copy-mode'), tmuxKey('detach-client')],
+  ],
+};
+
+export function isPhoneSizedTouchDevice(snapshot: MobileDeviceSnapshot): boolean {
+  const hasTouchInput = snapshot.maxTouchPoints > 0 || snapshot.coarsePointer;
+  const shortestEdge = Math.min(snapshot.viewportWidth, snapshot.viewportHeight);
+  return hasTouchInput && shortestEdge <= MOBILE_PHONE_MAX_EDGE_PX;
+}
+
+export function deriveOrientation(snapshot: OrientationSnapshot): Orientation {
+  return snapshot.viewportWidth > snapshot.viewportHeight ? 'landscape' : 'portrait';
+}
+
+export function parseLandscapeOpenPreference(value: string | null | undefined): boolean {
+  return value === 'false' ? false : DEFAULT_MOBILE_PREFERENCES.landscapeOpen;
+}
+
+export function parseTmuxPrefixPreset(value: string | null | undefined): TmuxPrefixPreset {
+  switch (value) {
+    case 'ctrl-a':
+    case 'ctrl-b':
+    case 'ctrl-space':
+      return value;
+    default:
+      return DEFAULT_MOBILE_PREFERENCES.prefixPreset;
+  }
+}
+
+export function createMobileKeyboardState(options: {
+  enabled: boolean;
+  orientation: Orientation;
+  preferences?: Partial<MobileKeyboardPreferences>;
+}): MobileKeyboardState {
+  const preferences = {
+    ...DEFAULT_MOBILE_PREFERENCES,
+    ...options.preferences,
+  };
+
+  return {
+    enabled: options.enabled,
+    orientation: options.orientation,
+    portraitOpen: false,
+    landscapeOpen: preferences.landscapeOpen,
+    fallbackActive: false,
+    activeLayer: 'alpha',
+    modifierState: { ...DEFAULT_MODIFIER_STATE },
+    prefixPreset: preferences.prefixPreset,
+  };
+}
+
+export function deriveMobileMode(
+  state: Pick<MobileKeyboardState, 'enabled' | 'orientation' | 'portraitOpen' | 'landscapeOpen' | 'fallbackActive'>,
+): MobileMode {
+  if (!state.enabled) {
+    return 'closed';
+  }
+
+  if (state.fallbackActive) {
+    return 'fallback';
+  }
+
+  const open = state.orientation === 'landscape' ? state.landscapeOpen : state.portraitOpen;
+  return open ? 'open' : 'closed';
+}
+
+export function setMobileOrientation(state: MobileKeyboardState, orientation: Orientation): MobileKeyboardState {
+  return state.orientation === orientation ? state : { ...state, orientation };
+}
+
+export function setKeyboardVisibility(state: MobileKeyboardState, open: boolean): MobileKeyboardState {
+  if (state.orientation === 'landscape') {
+    if (state.landscapeOpen === open && !state.fallbackActive) {
+      return state;
+    }
+
+    return {
+      ...state,
+      landscapeOpen: open,
+      fallbackActive: open ? state.fallbackActive : false,
+    };
+  }
+
+  if (state.portraitOpen === open && !state.fallbackActive) {
+    return state;
+  }
+
+  return {
+    ...state,
+    portraitOpen: open,
+    fallbackActive: open ? state.fallbackActive : false,
+  };
+}
+
+export function setNativeFallbackActive(state: MobileKeyboardState, fallbackActive: boolean): MobileKeyboardState {
+  return state.fallbackActive === fallbackActive ? state : { ...state, fallbackActive };
+}
+
+export function selectKeyboardLayer(state: MobileKeyboardState, layer: KeyboardLayer): MobileKeyboardState {
+  return state.activeLayer === layer ? state : { ...state, activeLayer: layer };
+}
+
+export function setTmuxPrefixPreset(state: MobileKeyboardState, prefixPreset: TmuxPrefixPreset): MobileKeyboardState {
+  return state.prefixPreset === prefixPreset ? state : { ...state, prefixPreset };
+}
+
+export function advanceModifierMode(mode: ModifierMode): ModifierMode {
+  switch (mode) {
+    case 'off':
+      return 'armed';
+    case 'armed':
+      return 'locked';
+    case 'locked':
+      return 'off';
+  }
+}
+
+export function toggleModifierState(state: ModifierState, modifier: ModifierName): ModifierState {
+  const nextMode = advanceModifierMode(state[modifier]);
+  return nextMode === state[modifier] ? state : { ...state, [modifier]: nextMode };
+}
+
+export function consumeModifierState(state: ModifierState): ModifierState {
+  const nextState: ModifierState = {
+    ctrl: state.ctrl === 'armed' ? 'off' : state.ctrl,
+    alt: state.alt === 'armed' ? 'off' : state.alt,
+    shift: state.shift === 'armed' ? 'off' : state.shift,
+  };
+
+  return nextState.ctrl === state.ctrl && nextState.alt === state.alt && nextState.shift === state.shift
+    ? state
+    : nextState;
+}
+
+export function applyTextModifiers(text: string, state: ModifierState): { data: string; nextState: ModifierState } {
+  if (text.length === 0) {
+    return { data: '', nextState: state };
+  }
+
+  const ctrlActive = state.ctrl !== 'off';
+  const altActive = state.alt !== 'off';
+
+  if (!ctrlActive && !altActive) {
+    return { data: text, nextState: consumeModifierState(state) };
+  }
+
+  let data = '';
+  for (const character of text) {
+    let chunk = ctrlActive ? encodeCtrlCharacter(character) ?? character : character;
+    if (altActive) {
+      chunk = `\x1B${chunk}`;
+    }
+
+    data += chunk;
+  }
+
+  return { data, nextState: consumeModifierState(state) };
+}
+
+export function resolveTextKey(key: TextKeyDefinition, shiftMode: ModifierMode): ResolvedTextKey {
+  const shiftedOutput = key.shifted ?? (key.normal.length === 1 ? key.normal.toUpperCase() : key.normal);
+  const useShift = shiftMode !== 'off' && shiftedOutput !== key.normal;
+  return {
+    output: useShift ? shiftedOutput : key.normal,
+    label: key.label ?? (useShift ? shiftedOutput : key.normal),
+    ariaLabel: key.ariaLabel,
+  };
+}
+
+export function encodeTmuxPrefixPreset(prefixPreset: TmuxPrefixPreset): string {
+  switch (prefixPreset) {
+    case 'ctrl-a':
+      return '\u0001';
+    case 'ctrl-b':
+      return '\u0002';
+    case 'ctrl-space':
+      return '\u0000';
+  }
+}
+
+export function formatTmuxPrefixPreset(prefixPreset: TmuxPrefixPreset): string {
+  switch (prefixPreset) {
+    case 'ctrl-a':
+      return 'Ctrl-A';
+    case 'ctrl-b':
+      return 'Ctrl-B';
+    case 'ctrl-space':
+      return 'Ctrl-Space';
+  }
+}
+
+export function encodeTmuxAction(action: TmuxAction, prefixPreset: TmuxPrefixPreset): string {
+  const prefix = encodeTmuxPrefixPreset(prefixPreset);
+  if (action === 'prefix') {
+    return prefix;
+  }
+
+  return prefix + TMUX_ACTION_DEFINITIONS[action].sequence;
+}
+
+export function isRepeatableInput(input: RepeatableInput): boolean {
+  return input.kind === 'special' && REPEATABLE_SPECIAL_KEYS.has(input.action);
+}
+
+export function deriveViewportState(snapshot: ViewportSnapshot): ViewportState {
+  const maxViewportHeight = Math.max(snapshot.maxViewportHeight, snapshot.viewportHeight);
+  return {
+    maxViewportHeight,
+    viewportHeight: snapshot.viewportHeight,
+    keyboardOpen: maxViewportHeight - snapshot.viewportHeight >= MOBILE_KEYBOARD_OPEN_THRESHOLD_PX,
+  };
+}
+
+async function loadTerminalSymbolFont(): Promise<void> {
+  const fontSet = document.fonts;
+  if (fontSet === undefined) {
+    return;
+  }
+
+  try {
+    await fontSet.load(`${TERMINAL_FONT_SIZE}px ${TERMINAL_SYMBOL_FONT_FAMILY}`, '\uE0B0');
+  } catch {
+    // Ignore font loading failures and fall back to system fonts.
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  const appRoot = requireElement('app');
+  const terminalRoot = requireElement('terminal');
+  const [ghostty] = await Promise.all([Ghostty.load('/ghostty-vt.wasm'), loadTerminalSymbolFont()]);
+
+  const terminal = new Terminal({
+    ghostty,
+    cursorBlink: true,
+    fontSize: TERMINAL_FONT_SIZE,
+    fontFamily: TERMINAL_FONT_FAMILY,
+    scrollback: 10000,
+    theme: {
+      background: TERMINAL_BACKGROUND,
+      foreground: TERMINAL_FOREGROUND,
+    },
+  });
+
+  const fitAddon = new FitAddon();
+  terminal.loadAddon(fitAddon);
+  terminal.open(terminalRoot);
+  fitAddon.fit();
+  fitAddon.observeResize();
+  terminal.focus();
+
+  let socket: WebSocket | null = null;
+  let reconnectTimer: number | null = null;
+  let unloading = false;
+
+  const sendSocketData = (data: string) => {
+    if (socket?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    socket.send(data);
+  };
+
+  const mobileInput = new MobileInputController({
+    appRoot,
+    terminalRoot,
+    terminal,
+    fitAddon,
+    sendData: sendSocketData,
+  });
+  mobileInput.initialize();
+
+  terminalRoot.addEventListener('click', () => {
+    if (mobileInput.handleTerminalTap()) {
+      return;
+    }
+
+    terminal.focus();
+  });
+
+  const sendResize = (cols: number, rows: number) => {
+    if (socket?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    socket.send(JSON.stringify({ type: 'resize', cols, rows }));
+  };
+
+  const scheduleReconnect = () => {
+    if (reconnectTimer !== null || unloading) {
+      return;
+    }
+
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, RECONNECT_DELAY_MS);
+  };
+
+  const writeSocketData = async (data: Blob | string | ArrayBuffer): Promise<void> => {
+    if (typeof data === 'string') {
+      terminal.write(data);
+      return;
+    }
+
+    if (data instanceof Blob) {
+      terminal.write(await data.text());
+      return;
+    }
+
+    terminal.write(new TextDecoder().decode(data));
+  };
+
+  const connect = () => {
+    socket = new WebSocket(createWebSocketUrl(terminal.cols, terminal.rows));
+
+    socket.addEventListener('open', () => {
+      if (!mobileInput.isEnabled()) {
+        terminal.focus();
+      }
+
+      sendResize(terminal.cols, terminal.rows);
+    });
+
+    socket.addEventListener('message', (event) => {
+      void writeSocketData(event.data);
+    });
+
+    socket.addEventListener('close', () => {
+      if (unloading) {
+        return;
+      }
+
+      terminal.write('\r\n\u001b[31mConnection lost. Reconnecting...\u001b[0m\r\n');
+      scheduleReconnect();
+    });
+  };
+
+  terminal.onData((data) => {
+    sendSocketData(data);
+  });
+
+  terminal.onResize(({ cols, rows }) => {
+    sendResize(cols, rows);
+  });
+
+  window.addEventListener('resize', () => {
+    fitAddon.fit();
+  });
+
+  window.addEventListener('beforeunload', () => {
+    unloading = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+
+    mobileInput.dispose();
+    socket?.close();
+  });
+
+  connect();
+}
+
+class MobileInputController {
+  private readonly appRoot: HTMLElement;
+  private readonly terminalRoot: HTMLElement;
+  private readonly terminal: Terminal;
+  private readonly fitAddon: FitAddon;
+  private readonly sendData: (data: string) => void;
+  private readonly controls: HTMLElement;
+  private readonly trigger: HTMLButtonElement;
+  private readonly fallbackBanner: HTMLElement;
+  private readonly workspace: HTMLElement;
+  private readonly prefixButton: HTMLButtonElement;
+  private readonly prefixSelect: HTMLSelectElement;
+  private readonly systemButton: HTMLButtonElement;
+  private readonly layerRail: HTMLElement;
+  private readonly layerButtons: Record<KeyboardLayer, HTMLButtonElement>;
+  private readonly layerPanels: Record<KeyboardLayer, HTMLElement>;
+  private readonly modifierButtons: Record<ModifierName, HTMLButtonElement>;
+  private readonly dismissButton: HTMLButtonElement;
+  private readonly returnButton: HTMLButtonElement;
+  private readonly input: HTMLTextAreaElement;
+  private readonly abortController = new AbortController();
+
+  private state: MobileKeyboardState;
+  private maxViewportHeight = getViewportHeight();
+  private composing = false;
+  private fitFrame: number | null = null;
+  private activeRepeat: ActiveRepeat | null = null;
+  private pressedButton: HTMLButtonElement | null = null;
+
+  constructor(options: MobileControllerOptions) {
+    this.appRoot = options.appRoot;
+    this.terminalRoot = options.terminalRoot;
+    this.terminal = options.terminal;
+    this.fitAddon = options.fitAddon;
+    this.sendData = options.sendData;
+    this.controls = requireElement('mobile-controls');
+    this.trigger = requireButtonElement(document, '#mobile-trigger');
+    this.fallbackBanner = requireElement('mobile-fallback-banner');
+    this.workspace = requireElement('mobile-workspace');
+    this.prefixButton = requireButtonElement(document, '#mobile-prefix-button');
+    this.prefixSelect = requireSelectElement('mobile-prefix-select');
+    this.systemButton = requireButtonElement(document, '#mobile-system-button');
+    this.layerRail = requireElement('mobile-layer-rail');
+    this.layerButtons = {
+      alpha: requireButtonElement(document, '#mobile-layer-alpha'),
+      symbols: requireButtonElement(document, '#mobile-layer-symbols'),
+      tmux: requireButtonElement(document, '#mobile-layer-tmux'),
+    };
+    this.layerPanels = {
+      alpha: requireElement('mobile-layer-panel-alpha'),
+      symbols: requireElement('mobile-layer-panel-symbols'),
+      tmux: requireElement('mobile-layer-panel-tmux'),
+    };
+    this.modifierButtons = {
+      ctrl: requireButtonElement(document, '[data-modifier="ctrl"]'),
+      alt: requireButtonElement(document, '[data-modifier="alt"]'),
+      shift: requireButtonElement(document, '[data-modifier="shift"]'),
+    };
+    this.dismissButton = requireButtonElement(document, '#mobile-dismiss');
+    this.returnButton = requireButtonElement(document, '#mobile-return-button');
+    this.input = requireTextAreaElement('mobile-input');
+    this.state = createMobileKeyboardState({
+      enabled: false,
+      orientation: deriveOrientation({
+        viewportWidth: getViewportWidth(),
+        viewportHeight: getViewportHeight(),
+      }),
+      preferences: readMobileKeyboardPreferences(),
+    });
+  }
+
+  initialize(): void {
+    const signal = this.abortController.signal;
+    this.workspace.addEventListener('pointerdown', this.handleWorkspacePointerDown, { signal });
+    this.workspace.addEventListener('click', this.handleWorkspaceClick, { signal });
+    this.layerRail.addEventListener('click', this.handleLayerRailClick, { signal });
+    this.trigger.addEventListener('click', this.handleTriggerClick, { signal });
+    this.dismissButton.addEventListener('click', this.handleDismissClick, { signal });
+    this.returnButton.addEventListener('click', this.handleReturnClick, { signal });
+    this.prefixSelect.addEventListener('change', this.handlePrefixChange, { signal });
+    this.input.addEventListener('beforeinput', this.handleBeforeInput, { signal });
+    this.input.addEventListener('input', this.handleInput, { signal });
+    this.input.addEventListener('keydown', this.handleKeyDown, { signal });
+    this.input.addEventListener('compositionstart', this.handleCompositionStart, { signal });
+    this.input.addEventListener('compositionend', this.handleCompositionEnd, { signal });
+    this.input.addEventListener('paste', this.handlePaste, { signal });
+    window.addEventListener('resize', this.handleViewportChange, { signal });
+    window.addEventListener('pointerup', this.stopRepeat, { signal });
+    window.addEventListener('pointercancel', this.stopRepeat, { signal });
+    window.addEventListener('blur', this.stopRepeat, { signal });
+    document.addEventListener('visibilitychange', this.handleVisibilityChange, { signal });
+    window.visualViewport?.addEventListener('resize', this.handleViewportChange, { signal });
+    window.visualViewport?.addEventListener('scroll', this.handleViewportChange, { signal });
+
+    this.handleViewportChange();
+  }
+
+  isEnabled(): boolean {
+    return this.state.enabled;
+  }
+
+  handleTerminalTap(): boolean {
+    if (!this.state.enabled) {
+      return false;
+    }
+
+    if (this.state.fallbackActive) {
+      this.focusInput();
+    }
+
+    return true;
+  }
+
+  dispose(): void {
+    this.abortController.abort();
+    this.stopRepeat();
+    if (this.fitFrame !== null) {
+      window.cancelAnimationFrame(this.fitFrame);
+      this.fitFrame = null;
+    }
+  }
+
+  private readonly handleWorkspacePointerDown = (event: PointerEvent): void => {
+    if (!this.state.enabled) {
+      return;
+    }
+
+    const button = getButtonTarget(event.target);
+    if (!button) {
+      return;
+    }
+
+    const dispatch = getDispatchForButton(button);
+    if (!dispatch) {
+      return;
+    }
+
+    event.preventDefault();
+    this.setPressedButton(button);
+    this.executeDispatch(dispatch);
+
+    if (dispatch.kind === 'special' || dispatch.kind === 'tmux' || dispatch.kind === 'text') {
+      if (isRepeatableInput(dispatch)) {
+        this.startRepeat(dispatch);
+      }
+    }
+  };
+
+  private readonly handleWorkspaceClick = (event: MouseEvent): void => {
+    const button = getButtonTarget(event.target);
+    const dispatch = button ? getDispatchForButton(button) : null;
+    if (!dispatch) {
+      return;
+    }
+
+    event.preventDefault();
+    if (!this.state.enabled || event.detail !== 0) {
+      return;
+    }
+
+    this.executeDispatch(dispatch);
+  };
+
+  private readonly handleLayerRailClick = (event: MouseEvent): void => {
+    if (!this.state.enabled) {
+      return;
+    }
+
+    const button = getButtonTarget(event.target);
+    if (!button) {
+      return;
+    }
+
+    const nextLayer = button.dataset.layerToggle;
+    if (!isKeyboardLayer(nextLayer)) {
+      return;
+    }
+
+    event.preventDefault();
+    this.state = selectKeyboardLayer(this.state, nextLayer);
+    this.render();
+  };
+
+  private readonly handleTriggerClick = (event: MouseEvent): void => {
+    if (!this.state.enabled) {
+      return;
+    }
+
+    event.preventDefault();
+    this.state = setKeyboardVisibility(this.state, true);
+    this.persistLandscapeVisibility();
+    this.render();
+  };
+
+  private readonly handleDismissClick = (event: MouseEvent): void => {
+    if (!this.state.enabled) {
+      return;
+    }
+
+    event.preventDefault();
+    this.state = setKeyboardVisibility(this.state, false);
+    this.persistLandscapeVisibility();
+    this.render();
+  };
+
+  private readonly handleReturnClick = (event: MouseEvent): void => {
+    if (!this.state.enabled) {
+      return;
+    }
+
+    event.preventDefault();
+    this.state = setNativeFallbackActive(this.state, false);
+    this.clearInput();
+    this.input.blur();
+    this.render();
+  };
+
+  private readonly handlePrefixChange = (): void => {
+    const prefixPreset = parseTmuxPrefixPreset(this.prefixSelect.value);
+    this.state = setTmuxPrefixPreset(this.state, prefixPreset);
+    writeStorageItem(PREFIX_PRESET_STORAGE_KEY, prefixPreset);
+    this.render();
+  };
+
+  private readonly handleBeforeInput = (event: InputEvent): void => {
+    if (!this.state.enabled || !this.state.fallbackActive || event.isComposing) {
+      return;
+    }
+
+    switch (event.inputType) {
+      case 'insertLineBreak':
+      case 'insertParagraph':
+        event.preventDefault();
+        this.dispatchSpecialAction('enter');
+        this.clearInput();
+        break;
+      case 'deleteContentBackward':
+      case 'deleteSoftLineBackward':
+      case 'deleteWordBackward':
+        event.preventDefault();
+        this.dispatchSpecialAction('backspace');
+        this.clearInput();
+        break;
+      default:
+        break;
+    }
+  };
+
+  private readonly handleInput = (): void => {
+    if (!this.state.enabled || !this.state.fallbackActive || this.composing) {
+      return;
+    }
+
+    this.commitInputValue();
+  };
+
+  private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (!this.state.enabled || !this.state.fallbackActive) {
+      return;
+    }
+
+    const specialAction = SPECIAL_KEY_BY_KEY[event.key];
+    if (specialAction) {
+      event.preventDefault();
+      this.dispatchSpecialAction(specialAction);
+      return;
+    }
+
+    if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+      return;
+    }
+
+    if (!event.code) {
+      return;
+    }
+
+    event.preventDefault();
+    this.dispatchTerminalKey({
+      key: event.key,
+      code: event.code,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      shiftKey: event.shiftKey,
+      metaKey: event.metaKey,
+    });
+  };
+
+  private readonly handleCompositionStart = (): void => {
+    this.composing = true;
+  };
+
+  private readonly handleCompositionEnd = (): void => {
+    this.composing = false;
+    if (this.state.enabled && this.state.fallbackActive) {
+      this.commitInputValue();
+    }
+  };
+
+  private readonly handlePaste = (event: ClipboardEvent): void => {
+    if (!this.state.enabled || !this.state.fallbackActive) {
+      return;
+    }
+
+    const text = event.clipboardData?.getData('text/plain');
+    if (!text) {
+      return;
+    }
+
+    event.preventDefault();
+    if (hasTransmissionModifiers(this.state.modifierState)) {
+      this.commitText(text);
+    } else {
+      this.terminal.paste(text);
+      this.clearInput();
+    }
+
+    this.focusInput();
+  };
+
+  private readonly handleViewportChange = (): void => {
+    const viewportWidth = getViewportWidth();
+    const viewportHeight = getViewportHeight();
+    const viewportState = deriveViewportState({
+      maxViewportHeight: this.maxViewportHeight,
+      viewportHeight,
+    });
+
+    this.maxViewportHeight = viewportState.maxViewportHeight;
+    this.appRoot.style.setProperty('--viewport-height', `${Math.round(viewportState.viewportHeight)}px`);
+
+    const enabled = isPhoneSizedTouchDevice({
+      maxTouchPoints: navigator.maxTouchPoints,
+      coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+      viewportWidth,
+      viewportHeight,
+    });
+    const orientation = deriveOrientation({ viewportWidth, viewportHeight });
+
+    let nextState = this.state;
+    if (nextState.enabled !== enabled) {
+      nextState = {
+        ...nextState,
+        enabled,
+        fallbackActive: enabled ? nextState.fallbackActive : false,
+      };
+    }
+
+    nextState = setMobileOrientation(nextState, orientation);
+    this.state = nextState;
+
+    if (!enabled) {
+      this.stopRepeat();
+      this.input.blur();
+      this.clearInput();
+    }
+
+    this.render();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.visibilityState !== 'visible') {
+      this.stopRepeat();
+    }
+  };
+
+  private readonly stopRepeat = (): void => {
+    if (this.activeRepeat) {
+      window.clearTimeout(this.activeRepeat.timeoutId);
+      if (this.activeRepeat.intervalId !== null) {
+        window.clearInterval(this.activeRepeat.intervalId);
+      }
+      this.activeRepeat = null;
+    }
+
+    this.clearPressedButton();
+  };
+
+  private executeDispatch(dispatch: MobileDispatch): void {
+    switch (dispatch.kind) {
+      case 'modifier':
+        this.state = {
+          ...this.state,
+          modifierState: toggleModifierState(this.state.modifierState, dispatch.modifier),
+        };
+        this.render();
+        return;
+      case 'special':
+        this.dispatchSpecialAction(dispatch.action);
+        return;
+      case 'tmux':
+        this.sendTmuxAction(dispatch.action);
+        return;
+      case 'text':
+        this.commitText(dispatch.text);
+        return;
+      case 'fallback':
+        this.openNativeFallback();
+        return;
+    }
+  }
+
+  private startRepeat(dispatch: Extract<MobileDispatch, { kind: 'special' | 'tmux' | 'text' }>): void {
+    this.stopRepeat();
+    if (!isRepeatableInput(dispatch)) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      const activeRepeat = this.activeRepeat;
+      if (!activeRepeat) {
+        return;
+      }
+
+      activeRepeat.intervalId = window.setInterval(() => {
+        this.executeDispatch(dispatch);
+      }, MOBILE_REPEAT_INTERVAL_MS);
+    }, MOBILE_REPEAT_INITIAL_DELAY_MS);
+
+    this.activeRepeat = {
+      dispatch,
+      timeoutId,
+      intervalId: null,
+    };
+  }
+
+  private openNativeFallback(): void {
+    this.stopRepeat();
+    this.state = setNativeFallbackActive(this.state, true);
+    this.render();
+    this.focusInput();
+  }
+
+  private focusInput(): void {
+    this.input.focus({ preventScroll: true });
+    const selectionStart = this.input.value.length;
+    this.input.setSelectionRange(selectionStart, selectionStart);
+  }
+
+  private render(): void {
+    const mode = deriveMobileMode(this.state);
+
+    this.appRoot.dataset.mobileControls = this.state.enabled ? 'enabled' : 'hidden';
+    this.appRoot.dataset.mobileOrientation = this.state.orientation;
+    this.appRoot.dataset.mobileMode = mode;
+    this.appRoot.dataset.mobileFallback = String(this.state.fallbackActive);
+    this.appRoot.dataset.mobileLayer = this.state.activeLayer;
+
+    this.controls.hidden = !this.state.enabled || mode === 'closed';
+    this.trigger.hidden = !this.state.enabled || mode !== 'closed';
+    this.trigger.textContent = this.state.orientation === 'landscape' ? 'Keyboard' : '●';
+    this.trigger.setAttribute('aria-expanded', mode === 'open' ? 'true' : 'false');
+    this.trigger.setAttribute(
+      'aria-label',
+      this.state.orientation === 'landscape' ? 'Show custom keyboard workspace' : 'Open custom keyboard',
+    );
+
+    this.workspace.hidden = mode !== 'open';
+    this.fallbackBanner.hidden = mode !== 'fallback';
+    this.input.tabIndex = mode === 'fallback' ? 0 : -1;
+
+    if (mode !== 'fallback' && document.activeElement === this.input) {
+      this.input.blur();
+    }
+
+    this.renderLayerPanels();
+    this.syncLayerTabs();
+    this.syncModifierButtons();
+    this.syncPrefixControls();
+    this.syncFooter(mode);
+    this.scheduleFit();
+  }
+
+  private renderLayerPanels(): void {
+    for (const layer of LAYER_NAMES) {
+      const panel = this.layerPanels[layer];
+      panel.hidden = layer !== this.state.activeLayer;
+      panel.replaceChildren(buildLayerPanel(layer, this.state.modifierState.shift));
+    }
+  }
+
+  private syncLayerTabs(): void {
+    for (const layer of LAYER_NAMES) {
+      const button = this.layerButtons[layer];
+      const active = layer === this.state.activeLayer;
+      button.dataset.active = String(active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+      button.tabIndex = active ? 0 : -1;
+    }
+  }
+
+  private syncModifierButtons(): void {
+    for (const modifier of MODIFIER_NAMES) {
+      const button = this.modifierButtons[modifier];
+      const mode = this.state.modifierState[modifier];
+      button.dataset.mode = mode;
+      button.textContent = formatModifierText(modifier, mode);
+      button.setAttribute('aria-pressed', mode === 'off' ? 'false' : 'true');
+      button.setAttribute('aria-label', formatModifierLabel(modifier, mode));
+    }
+  }
+
+  private syncPrefixControls(): void {
+    const label = formatTmuxPrefixPreset(this.state.prefixPreset);
+    this.prefixButton.textContent = `Prefix ${label}`;
+    this.prefixButton.setAttribute('aria-label', `Send tmux prefix ${label}`);
+    this.prefixSelect.value = this.state.prefixPreset;
+  }
+
+  private syncFooter(_mode: MobileMode): void {
+    this.dismissButton.textContent = this.state.orientation === 'landscape' ? 'Hide' : 'Dismiss';
+    this.dismissButton.setAttribute(
+      'aria-label',
+      this.state.orientation === 'landscape' ? 'Hide custom keyboard' : 'Dismiss custom keyboard',
+    );
+  }
+
+  private persistLandscapeVisibility(): void {
+    if (this.state.orientation === 'landscape') {
+      writeStorageItem(LANDSCAPE_OPEN_STORAGE_KEY, String(this.state.landscapeOpen));
+    }
+  }
+
+  private commitInputValue(): void {
+    this.commitText(this.input.value);
+  }
+
+  private commitText(text: string): void {
+    const { data, nextState } = applyTextModifiers(text, this.state.modifierState);
+    if (data.length > 0) {
+      this.sendData(data);
+    }
+
+    this.state = {
+      ...this.state,
+      modifierState: nextState,
+    };
+    this.clearInput();
+    this.render();
+  }
+
+  private clearInput(): void {
+    if (this.input.value.length > 0) {
+      this.input.value = '';
+    }
+  }
+
+  private sendTmuxAction(action: TmuxAction): void {
+    const data = encodeTmuxAction(action, this.state.prefixPreset);
+    if (data.length > 0) {
+      this.sendData(data);
+    }
+
+    const nextModifierState = consumeModifierState(this.state.modifierState);
+    if (nextModifierState !== this.state.modifierState) {
+      this.state = {
+        ...this.state,
+        modifierState: nextModifierState,
+      };
+      this.render();
+    }
+  }
+
+  private dispatchSpecialAction(action: SpecialKeyAction): void {
+    const definition = SPECIAL_KEY_DEFINITIONS[action];
+    this.dispatchTerminalKey({
+      key: definition.key,
+      code: definition.code,
+      ctrlKey: this.state.modifierState.ctrl !== 'off',
+      altKey: this.state.modifierState.alt !== 'off',
+      shiftKey: this.state.modifierState.shift !== 'off',
+      metaKey: false,
+    });
+
+    this.state = {
+      ...this.state,
+      modifierState: consumeModifierState(this.state.modifierState),
+    };
+    this.render();
+  }
+
+  private dispatchTerminalKey(request: SyntheticKeyRequest): void {
+    const event = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      key: request.key,
+      code: request.code,
+      ctrlKey: request.ctrlKey,
+      altKey: request.altKey,
+      shiftKey: request.shiftKey,
+      metaKey: request.metaKey,
+    });
+
+    this.terminalRoot.dispatchEvent(event);
+  }
+
+  private scheduleFit(): void {
+    if (this.fitFrame !== null) {
+      return;
+    }
+
+    this.fitFrame = window.requestAnimationFrame(() => {
+      this.fitFrame = null;
+      this.fitAddon.fit();
+    });
+  }
+
+  private setPressedButton(button: HTMLButtonElement): void {
+    this.clearPressedButton();
+    this.pressedButton = button;
+    button.dataset.pressed = 'true';
+  }
+
+  private clearPressedButton(): void {
+    if (this.pressedButton?.isConnected) {
+      delete this.pressedButton.dataset.pressed;
+    }
+
+    this.pressedButton = null;
+  }
+}
+
+function buildLayerPanel(layer: KeyboardLayer, shiftMode: ModifierMode): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+  for (const rowDefinition of LAYER_LAYOUTS[layer]) {
+    const row = document.createElement('div');
+    row.className = 'mobile-key-row';
+    for (const keyDefinition of rowDefinition) {
+      row.append(createDeckButton(keyDefinition, shiftMode));
+    }
+    fragment.append(row);
+  }
+
+  return fragment;
+}
+
+function createDeckButton(keyDefinition: DeckKeyDefinition, shiftMode: ModifierMode): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = keyDefinition.className ? `mobile-key ${keyDefinition.className}` : 'mobile-key';
+
+  switch (keyDefinition.kind) {
+    case 'text': {
+      const resolved = resolveTextKey(keyDefinition, shiftMode);
+      button.textContent = resolved.label;
+      button.dataset.keyKind = 'text';
+      button.dataset.keyOutput = resolved.output;
+      button.setAttribute('aria-label', resolved.ariaLabel ?? resolved.label);
+      break;
+    }
+    case 'special': {
+      button.textContent = keyDefinition.label;
+      button.dataset.keyKind = 'special';
+      button.dataset.action = keyDefinition.action;
+      button.setAttribute('aria-label', keyDefinition.ariaLabel ?? keyDefinition.label);
+      if (isRepeatableInput({ kind: 'special', action: keyDefinition.action })) {
+        button.dataset.repeatable = 'true';
+      }
+      break;
+    }
+    case 'tmux': {
+      const definition = TMUX_ACTION_DEFINITIONS[keyDefinition.action];
+      const label = keyDefinition.label ?? definition.label;
+      button.textContent = label;
+      button.dataset.keyKind = 'tmux';
+      button.dataset.tmuxAction = keyDefinition.action;
+      button.setAttribute('aria-label', keyDefinition.ariaLabel ?? definition.ariaLabel ?? label);
+      break;
+    }
+  }
+
+  return button;
+}
+
+function getDispatchForButton(button: HTMLButtonElement): MobileDispatch | null {
+  const modifier = button.dataset.modifier;
+  if (modifier === 'ctrl' || modifier === 'alt' || modifier === 'shift') {
+    return { kind: 'modifier', modifier };
+  }
+
+  if (button.dataset.nativeFallback === 'true') {
+    return { kind: 'fallback' };
+  }
+
+  const action = button.dataset.action;
+  if (isSpecialKeyAction(action)) {
+    return { kind: 'special', action };
+  }
+
+  const tmuxAction = button.dataset.tmuxAction;
+  if (isTmuxAction(tmuxAction)) {
+    return { kind: 'tmux', action: tmuxAction };
+  }
+
+  const keyKind = button.dataset.keyKind;
+  if (keyKind === 'text') {
+    return { kind: 'text', text: button.dataset.keyOutput ?? '' };
+  }
+
+  return null;
+}
+
+function readMobileKeyboardPreferences(): MobileKeyboardPreferences {
+  return {
+    landscapeOpen: parseLandscapeOpenPreference(readStorageItem(LANDSCAPE_OPEN_STORAGE_KEY)),
+    prefixPreset: parseTmuxPrefixPreset(readStorageItem(PREFIX_PRESET_STORAGE_KEY)),
+  };
+}
+
+function readStorageItem(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorageItem(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage persistence failures.
+  }
+}
+
+function requireElement(id: string): HTMLElement {
+  const element = document.getElementById(id);
+  if (!(element instanceof HTMLElement)) {
+    throw new Error(`Missing element #${id}`);
+  }
+
+  return element;
+}
+
+function requireTextAreaElement(id: string): HTMLTextAreaElement {
+  const element = document.getElementById(id);
+  if (!(element instanceof HTMLTextAreaElement)) {
+    throw new Error(`Missing textarea #${id}`);
+  }
+
+  return element;
+}
+
+function requireSelectElement(id: string): HTMLSelectElement {
+  const element = document.getElementById(id);
+  if (!(element instanceof HTMLSelectElement)) {
+    throw new Error(`Missing select #${id}`);
+  }
+
+  return element;
+}
+
+function requireButtonElement(parent: ParentNode, selector: string): HTMLButtonElement {
+  const element = parent.querySelector(selector);
+  if (!(element instanceof HTMLButtonElement)) {
+    throw new Error(`Missing button ${selector}`);
+  }
+
+  return element;
+}
+
+function createWebSocketUrl(cols: number, rows: number): string {
+  const url = new URL('/ws', window.location.href);
+  url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('cols', String(cols));
+  url.searchParams.set('rows', String(rows));
+  return url.toString();
+}
+
+function encodeCtrlCharacter(character: string): string | null {
+  const codePoint = character.codePointAt(0);
+  if (codePoint === undefined || codePoint > 0x7f) {
+    return null;
+  }
+
+  const upper = character.toUpperCase();
+  if (upper >= 'A' && upper <= 'Z') {
+    return String.fromCharCode(upper.charCodeAt(0) - 64);
+  }
+
+  switch (upper) {
+    case '@':
+    case ' ':
+      return '\x00';
+    case '[':
+      return '\x1B';
+    case '\\':
+      return '\x1C';
+    case ']':
+      return '\x1D';
+    case '^':
+      return '\x1E';
+    case '_':
+      return '\x1F';
+    case '?':
+      return '\x7F';
+    default:
+      return null;
+  }
+}
+
+function hasTransmissionModifiers(state: ModifierState): boolean {
+  return state.ctrl !== 'off' || state.alt !== 'off';
+}
+
+function getViewportHeight(): number {
+  return window.visualViewport?.height ?? window.innerHeight;
+}
+
+function getViewportWidth(): number {
+  return window.visualViewport?.width ?? window.innerWidth;
+}
+
+function formatModifierText(modifier: ModifierName, mode: ModifierMode): string {
+  const baseLabel = modifier === 'ctrl' ? 'Ctrl' : modifier === 'alt' ? 'Alt' : '⇧';
+  switch (mode) {
+    case 'off':
+      return baseLabel;
+    case 'armed':
+      return `${baseLabel}•`;
+    case 'locked':
+      return `${baseLabel}⇪`;
+  }
+}
+
+function formatModifierLabel(modifier: ModifierName, mode: ModifierMode): string {
+  const baseLabel = modifier === 'ctrl' ? 'Ctrl' : modifier === 'alt' ? 'Alt' : 'Shift';
+  switch (mode) {
+    case 'off':
+      return baseLabel;
+    case 'armed':
+      return `${baseLabel} armed for the next key`;
+    case 'locked':
+      return `${baseLabel} locked`;
+  }
+}
+
+function isSpecialKeyAction(action: string | undefined): action is SpecialKeyAction {
+  return action !== undefined && action in SPECIAL_KEY_DEFINITIONS;
+}
+
+function isTmuxAction(action: string | undefined): action is TmuxAction {
+  return action !== undefined && action in TMUX_ACTION_DEFINITIONS;
+}
+
+function isKeyboardLayer(layer: string | undefined): layer is KeyboardLayer {
+  return layer !== undefined && layer in LAYER_LAYOUTS;
+}
+
+function getButtonTarget(target: EventTarget | null): HTMLButtonElement | null {
+  if (!(target instanceof Element)) {
+    return null;
+  }
+
+  const button = target.closest('button');
+  return button instanceof HTMLButtonElement ? button : null;
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  void bootstrap().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    document.body.textContent = `ghostty-web-cli failed to start: ${message}`;
+  });
+}
