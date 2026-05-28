@@ -456,6 +456,8 @@ export function setNativeFallbackActive(state: MobileKeyboardState, fallbackActi
   return state.fallbackActive === fallbackActive ? state : { ...state, fallbackActive };
 }
 
+
+
 export function selectKeyboardLayer(state: MobileKeyboardState, layer: KeyboardLayer): MobileKeyboardState {
   return state.activeLayer === layer ? state : { ...state, activeLayer: layer };
 }
@@ -729,11 +731,12 @@ class MobileInputController {
   private readonly sendData: (data: string) => void;
   private readonly controls: HTMLElement;
   private readonly trigger: HTMLButtonElement;
+  private readonly fullscreenScrim: HTMLElement;
   private readonly fallbackBanner: HTMLElement;
   private readonly workspace: HTMLElement;
   private readonly prefixButton: HTMLButtonElement;
   private readonly prefixSelect: HTMLSelectElement;
-  private readonly systemButton: HTMLButtonElement;
+  private readonly fullscreenButton: HTMLButtonElement;
   private readonly layerRail: HTMLElement;
   private readonly layerButtons: Record<KeyboardLayer, HTMLButtonElement>;
   private readonly layerPanels: Record<KeyboardLayer, HTMLElement>;
@@ -749,6 +752,9 @@ class MobileInputController {
   private fitFrame: number | null = null;
   private activeRepeat: ActiveRepeat | null = null;
   private pressedButton: HTMLButtonElement | null = null;
+  private fullscreenSupported = false;
+  private fullscreenActive = false;
+  private fullscreenPending = false;
 
   constructor(options: MobileControllerOptions) {
     this.appRoot = options.appRoot;
@@ -758,11 +764,12 @@ class MobileInputController {
     this.sendData = options.sendData;
     this.controls = requireElement('mobile-controls');
     this.trigger = requireButtonElement(document, '#mobile-trigger');
+    this.fullscreenScrim = requireElement('mobile-fullscreen-scrim');
     this.fallbackBanner = requireElement('mobile-fallback-banner');
     this.workspace = requireElement('mobile-workspace');
     this.prefixButton = requireButtonElement(document, '#mobile-prefix-button');
     this.prefixSelect = requireSelectElement('mobile-prefix-select');
-    this.systemButton = requireButtonElement(document, '#mobile-system-button');
+    this.fullscreenButton = requireButtonElement(document, '#mobile-fullscreen-toggle');
     this.layerRail = requireElement('mobile-layer-rail');
     this.layerButtons = {
       alpha: requireButtonElement(document, '#mobile-layer-alpha'),
@@ -798,6 +805,7 @@ class MobileInputController {
     this.workspace.addEventListener('click', this.handleWorkspaceClick, { signal });
     this.layerRail.addEventListener('click', this.handleLayerRailClick, { signal });
     this.trigger.addEventListener('click', this.handleTriggerClick, { signal });
+    this.fullscreenButton.addEventListener('click', this.handleFullscreenClick, { signal });
     this.dismissButton.addEventListener('click', this.handleDismissClick, { signal });
     this.returnButton.addEventListener('click', this.handleReturnClick, { signal });
     this.prefixSelect.addEventListener('change', this.handlePrefixChange, { signal });
@@ -811,10 +819,13 @@ class MobileInputController {
     window.addEventListener('pointerup', this.stopRepeat, { signal });
     window.addEventListener('pointercancel', this.stopRepeat, { signal });
     window.addEventListener('blur', this.stopRepeat, { signal });
+    document.addEventListener('fullscreenchange', this.handleFullscreenChange, { signal });
+    document.addEventListener('fullscreenerror', this.handleFullscreenError, { signal });
     document.addEventListener('visibilitychange', this.handleVisibilityChange, { signal });
     window.visualViewport?.addEventListener('resize', this.handleViewportChange, { signal });
     window.visualViewport?.addEventListener('scroll', this.handleViewportChange, { signal });
 
+    this.syncFullscreenState();
     this.handleViewportChange();
   }
 
@@ -915,15 +926,23 @@ class MobileInputController {
     this.render();
   };
 
+  private readonly handleFullscreenClick = (event: MouseEvent): void => {
+    if (!this.state.enabled || deriveMobileMode(this.state) === 'closed' || !this.fullscreenSupported || this.fullscreenPending) {
+      return;
+    }
+
+    event.preventDefault();
+    this.fullscreenPending = true;
+    void this.toggleFullscreen();
+  };
+
   private readonly handleDismissClick = (event: MouseEvent): void => {
     if (!this.state.enabled) {
       return;
     }
 
     event.preventDefault();
-    this.state = setKeyboardVisibility(this.state, false);
-    this.persistLandscapeVisibility();
-    this.render();
+    this.closeMobileControls();
   };
 
   private readonly handleReturnClick = (event: MouseEvent): void => {
@@ -942,6 +961,18 @@ class MobileInputController {
     const prefixPreset = parseTmuxPrefixPreset(this.prefixSelect.value);
     this.state = setTmuxPrefixPreset(this.state, prefixPreset);
     writeStorageItem(PREFIX_PRESET_STORAGE_KEY, prefixPreset);
+    this.render();
+  };
+
+  private readonly handleFullscreenChange = (): void => {
+    this.fullscreenPending = false;
+    this.syncFullscreenState();
+    this.render();
+  };
+
+  private readonly handleFullscreenError = (): void => {
+    this.fullscreenPending = false;
+    this.syncFullscreenState();
     this.render();
   };
 
@@ -1050,6 +1081,7 @@ class MobileInputController {
 
     this.maxViewportHeight = viewportState.maxViewportHeight;
     this.appRoot.style.setProperty('--viewport-height', `${Math.round(viewportState.viewportHeight)}px`);
+    this.syncFullscreenState();
 
     const enabled = isPhoneSizedTouchDevice({
       maxTouchPoints: navigator.maxTouchPoints,
@@ -1069,12 +1101,18 @@ class MobileInputController {
     }
 
     nextState = setMobileOrientation(nextState, orientation);
+    const mode = deriveMobileMode(nextState);
+
     this.state = nextState;
 
-    if (!enabled) {
+    if (!enabled || mode === 'closed') {
       this.stopRepeat();
       this.input.blur();
       this.clearInput();
+    }
+
+    if ((!enabled || mode === 'closed') && this.fullscreenActive) {
+      void this.exitFullscreenIfNeeded();
     }
 
     this.render();
@@ -1160,12 +1198,15 @@ class MobileInputController {
   }
 
   private render(): void {
+    this.syncFullscreenState();
     const mode = deriveMobileMode(this.state);
+    const fullscreenLockActive = this.state.enabled && mode !== 'closed' && this.fullscreenActive;
 
     this.appRoot.dataset.mobileControls = this.state.enabled ? 'enabled' : 'hidden';
     this.appRoot.dataset.mobileOrientation = this.state.orientation;
     this.appRoot.dataset.mobileMode = mode;
     this.appRoot.dataset.mobileFallback = String(this.state.fallbackActive);
+    this.appRoot.dataset.mobileFullscreen = String(this.fullscreenActive);
     this.appRoot.dataset.mobileLayer = this.state.activeLayer;
 
     this.controls.hidden = !this.state.enabled || mode === 'closed';
@@ -1177,6 +1218,7 @@ class MobileInputController {
       this.state.orientation === 'landscape' ? 'Show custom keyboard workspace' : 'Open custom keyboard',
     );
 
+    this.fullscreenScrim.hidden = !fullscreenLockActive;
     this.workspace.hidden = mode !== 'open';
     this.fallbackBanner.hidden = mode !== 'fallback';
     this.input.tabIndex = mode === 'fallback' ? 0 : -1;
@@ -1189,7 +1231,7 @@ class MobileInputController {
     this.syncLayerTabs();
     this.syncModifierButtons();
     this.syncPrefixControls();
-    this.syncFooter(mode);
+    this.syncUtilityControls(mode);
     this.scheduleFit();
   }
 
@@ -1229,12 +1271,79 @@ class MobileInputController {
     this.prefixSelect.value = this.state.prefixPreset;
   }
 
-  private syncFooter(_mode: MobileMode): void {
+  private syncUtilityControls(mode: MobileMode): void {
+    const showUtilityControls = this.state.enabled && mode !== 'closed';
+    const showFullscreenToggle = showUtilityControls && (this.fullscreenSupported || this.fullscreenActive);
+
+    this.fullscreenButton.hidden = !showFullscreenToggle;
+    this.fullscreenButton.dataset.active = String(this.fullscreenActive);
+    this.fullscreenButton.setAttribute('aria-pressed', this.fullscreenActive ? 'true' : 'false');
+    this.fullscreenButton.textContent = this.fullscreenActive ? 'Exit Full' : 'Full';
+    this.fullscreenButton.setAttribute(
+      'aria-label',
+      this.fullscreenActive ? 'Exit browser fullscreen' : 'Enter browser fullscreen',
+    );
+
     this.dismissButton.textContent = this.state.orientation === 'landscape' ? 'Hide' : 'Dismiss';
     this.dismissButton.setAttribute(
       'aria-label',
       this.state.orientation === 'landscape' ? 'Hide custom keyboard' : 'Dismiss custom keyboard',
     );
+  }
+
+  private closeMobileControls(): void {
+    this.state = setKeyboardVisibility(this.state, false);
+    this.persistLandscapeVisibility();
+    this.clearInput();
+    this.input.blur();
+    this.syncFullscreenState();
+    if (this.fullscreenActive) {
+      void this.exitFullscreenIfNeeded();
+    }
+    this.render();
+  }
+
+  private syncFullscreenState(): void {
+    this.fullscreenSupported = Boolean(
+      document.fullscreenEnabled && typeof this.appRoot.requestFullscreen === 'function' && typeof document.exitFullscreen === 'function',
+    );
+    this.fullscreenActive = document.fullscreenElement === this.appRoot;
+  }
+
+  private async toggleFullscreen(): Promise<void> {
+    try {
+      this.syncFullscreenState();
+      if (this.fullscreenActive) {
+        await document.exitFullscreen();
+        return;
+      }
+
+      await this.appRoot.requestFullscreen({ navigationUI: 'hide' });
+    } catch {
+      // Ignore fullscreen activation failures and keep the current layout.
+    } finally {
+      this.fullscreenPending = false;
+      this.syncFullscreenState();
+      this.render();
+    }
+  }
+
+  private async exitFullscreenIfNeeded(): Promise<void> {
+    this.syncFullscreenState();
+    if (!this.fullscreenActive) {
+      this.fullscreenPending = false;
+      return;
+    }
+
+    try {
+      await document.exitFullscreen();
+    } catch {
+      // Ignore fullscreen exit failures and leave manual browser controls available.
+    } finally {
+      this.fullscreenPending = false;
+      this.syncFullscreenState();
+      this.render();
+    }
   }
 
   private persistLandscapeVisibility(): void {

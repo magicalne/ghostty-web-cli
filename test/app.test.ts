@@ -172,6 +172,7 @@ describe('mobile keyboard state', () => {
     expect(restored.landscapeOpen).toBe(true);
   });
 
+
   test('tracks layer and prefix selections independently', () => {
     const initial = createMobileKeyboardState({
       enabled: true,

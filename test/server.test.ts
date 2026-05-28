@@ -24,10 +24,12 @@ describe('startServer', () => {
       const indexText = await indexResponse.text();
       expect(indexText).toContain('id="terminal"');
       expect(indexText).toContain('id="mobile-trigger"');
+      expect(indexText).toContain('id="mobile-fullscreen-scrim"');
       expect(indexText).toContain('id="mobile-command-rail"');
       expect(indexText).toContain('id="mobile-layer-rail"');
       expect(indexText).toContain('id="mobile-fallback-banner"');
       expect(indexText).toContain('id="mobile-prefix-select"');
+      expect(indexText).toContain('id="mobile-fullscreen-toggle"');
       expect(indexText).toContain('data-layer-panel="tmux"');
       expect(indexText).toContain('data-tmux-action="pane-left"');
       expect(indexText).toContain('data-tmux-action="window-next"');
@@ -41,6 +43,8 @@ describe('startServer', () => {
       expect(cssText).toContain('#terminal');
       expect(cssText).toContain('#mobile-command-rail');
       expect(cssText).toContain('#mobile-trigger');
+      expect(cssText).toContain('#mobile-fullscreen-scrim');
+      expect(cssText).toContain('#mobile-utility-rail');
       expect(cssText).toContain('.mobile-native-input');
       expect(cssText).toContain('Symbols Nerd Font Mono');
       expect(cssText).toContain('/SymbolsNerdFontMono-Regular.ttf');
@@ -53,9 +57,10 @@ describe('startServer', () => {
       expect(appSource).toContain('ghostty-web');
       expect(appSource).toContain('visualViewport');
       expect(appSource).toContain('MobileInputController');
+      expect(appSource).toContain('requestFullscreen');
+      expect(appSource).toContain('handleFullscreenChange');
       expect(appSource).toContain('Symbols Nerd Font Mono');
       expect(appSource).toContain('loadTerminalSymbolFont');
-
       const bundleResponse = await fetch(server.url + '/vendor/ghostty-web.js');
       expect(bundleResponse.status).toBe(200);
       expect(bundleResponse.headers.get('content-type')).toContain('application/javascript');

@@ -20,6 +20,7 @@
       data-mobile-orientation="portrait"
       data-mobile-mode="closed"
       data-mobile-fallback="false"
+      data-mobile-fullscreen="false"
       data-mobile-layer="alpha"
     >
       <section id="terminal-shell">
@@ -35,6 +36,9 @@
         >
           ●
         </button>
+        <div id="mobile-fullscreen-scrim" hidden aria-hidden="true">
+          <p id="mobile-fullscreen-message">Fullscreen is on. Terminal taps stay locked while you type.</p>
+        </div>
       </section>
       <section id="mobile-controls" hidden aria-label="Phone terminal keyboard">
         <div id="mobile-fallback-banner" hidden role="status" aria-live="polite">
@@ -63,7 +67,12 @@
                   <option value="ctrl-b">Ctrl-B</option>
                 </select>
               </label>
-              <button id="mobile-dismiss" type="button" class="mobile-chip-button">Dismiss</button>
+              <div id="mobile-utility-rail" role="group" aria-label="Keyboard view controls">
+                <button id="mobile-fullscreen-toggle" type="button" class="mobile-chip-button" aria-pressed="false" aria-label="Enter browser fullscreen" hidden>
+                  Full
+                </button>
+                <button id="mobile-dismiss" type="button" class="mobile-chip-button">Dismiss</button>
+              </div>
               <p id="mobile-prefix-hint" class="sr-only">
                 Choose the tmux prefix preset and use Prefix to send it.
               </p>
