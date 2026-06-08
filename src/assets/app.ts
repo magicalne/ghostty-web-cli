@@ -13,6 +13,19 @@ const MOBILE_REPEAT_INITIAL_DELAY_MS = 325;
 const MOBILE_REPEAT_INTERVAL_MS = 70;
 const LANDSCAPE_OPEN_STORAGE_KEY = 'ghostty-web-cli.mobile.landscape-open';
 const PREFIX_PRESET_STORAGE_KEY = 'ghostty-web-cli.mobile.tmux-prefix';
+const SESSION_ID_STORAGE_KEY = 'ghostty-web-cli.session.id';
+const TABS_STORAGE_KEY = 'ghostty-web-cli.tabs';
+
+function uuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 export type Orientation = 'portrait' | 'landscape';
 export type MobileMode = 'closed' | 'open' | 'fallback';
@@ -20,6 +33,20 @@ export type ModifierMode = 'off' | 'armed' | 'locked';
 export type ModifierName = 'ctrl' | 'alt' | 'shift';
 export type KeyboardLayer = 'alpha' | 'symbols' | 'tmux';
 export type TmuxPrefixPreset = 'ctrl-a' | 'ctrl-b' | 'ctrl-space';
+
+export type TabLabelSource = 'generated' | 'terminal';
+
+export interface SavedTab {
+  id: string;
+  label: string;
+  labelSource: TabLabelSource;
+}
+
+export interface TabsDocument {
+  activeTabId: string;
+  nextGeneratedIndex: number;
+  tabs: SavedTab[];
+}
 
 const MODIFIER_NAMES = ['ctrl', 'alt', 'shift'] as const;
 const LAYER_NAMES = ['alpha', 'symbols', 'tmux'] as const;
@@ -586,149 +613,704 @@ async function loadTerminalSymbolFont(): Promise<void> {
   }
 }
 
-async function bootstrap(): Promise<void> {
-  const appRoot = requireElement('app');
-  const terminalRoot = requireElement('terminal');
-  const [ghostty] = await Promise.all([Ghostty.load('/ghostty-vt.wasm'), loadTerminalSymbolFont()]);
+export function generateTabLabel(index: number): string {
+  return `Tab ${index}`;
+}
 
-  const terminal = new Terminal({
-    ghostty,
-    cursorBlink: true,
-    fontSize: TERMINAL_FONT_SIZE,
-    fontFamily: TERMINAL_FONT_FAMILY,
-    scrollback: 10000,
-    theme: {
-      background: TERMINAL_BACKGROUND,
-      foreground: TERMINAL_FOREGROUND,
-    },
-  });
-
-  const fitAddon = new FitAddon();
-  terminal.loadAddon(fitAddon);
-  terminal.open(terminalRoot);
-  fitAddon.fit();
-  fitAddon.observeResize();
-  terminal.focus();
-
-  let socket: WebSocket | null = null;
-  let reconnectTimer: number | null = null;
-  let unloading = false;
-
-  const sendSocketData = (data: string) => {
-    if (socket?.readyState !== WebSocket.OPEN) {
-      return;
-    }
-
-    socket.send(data);
+export function createInitialTabsDocument(existingSessionId?: string): TabsDocument {
+  const id = existingSessionId ?? uuid();
+  return {
+    activeTabId: id,
+    nextGeneratedIndex: 2,
+    tabs: [{ id, label: generateTabLabel(1), labelSource: 'generated' }],
   };
+}
 
-  const mobileInput = new MobileInputController({
-    appRoot,
-    terminalRoot,
-    terminal,
-    fitAddon,
-    sendData: sendSocketData,
-  });
-  mobileInput.initialize();
+export function migrateSessionToTabs(sessionId: string | null): TabsDocument {
+  if (sessionId) {
+    return createInitialTabsDocument(sessionId);
+  }
+  return createInitialTabsDocument();
+}
 
-  terminalRoot.addEventListener('click', () => {
-    if (mobileInput.handleTerminalTap()) {
-      return;
+export function readTabsDocument(): TabsDocument | null {
+  const raw = readStorageItem(TABS_STORAGE_KEY);
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const doc = JSON.parse(raw);
+    if (
+      typeof doc === 'object' && doc !== null &&
+      typeof doc.activeTabId === 'string' &&
+      typeof doc.nextGeneratedIndex === 'number' &&
+      Array.isArray(doc.tabs)
+    ) {
+      return doc as TabsDocument;
     }
+  } catch {
+    // Invalid JSON — treat as absent.
+  }
 
-    terminal.focus();
-  });
+  return null;
+}
 
-  const sendResize = (cols: number, rows: number) => {
-    if (socket?.readyState !== WebSocket.OPEN) {
-      return;
-    }
+export function writeTabsDocument(doc: TabsDocument): void {
+  writeStorageItem(TABS_STORAGE_KEY, JSON.stringify(doc));
+}
 
-    socket.send(JSON.stringify({ type: 'resize', cols, rows }));
+export function addTabToDocument(doc: TabsDocument): { updatedDoc: TabsDocument; newTab: SavedTab } {
+  const id = uuid();
+  const index = doc.nextGeneratedIndex;
+  const newTab: SavedTab = { id, label: generateTabLabel(index), labelSource: 'generated' };
+  const tabs = [...doc.tabs, newTab];
+  return {
+    updatedDoc: { ...doc, nextGeneratedIndex: index + 1, tabs },
+    newTab,
   };
+}
 
-  const scheduleReconnect = () => {
-    if (reconnectTimer !== null || unloading) {
-      return;
-    }
+export function removeTabFromDocument(doc: TabsDocument, tabId: string): TabsDocument | null {
+  const idx = doc.tabs.findIndex((t) => t.id === tabId);
+  if (idx < 0) {
+    return doc;
+  }
 
-    reconnectTimer = window.setTimeout(() => {
-      reconnectTimer = null;
-      connect();
-    }, RECONNECT_DELAY_MS);
+  const tabs = doc.tabs.filter((t) => t.id !== tabId);
+  if (tabs.length === 0) {
+    return null;
+  }
+
+  let activeTabId = doc.activeTabId;
+  if (activeTabId === tabId) {
+    activeTabId = idx < tabs.length ? tabs[idx].id : tabs[tabs.length - 1].id;
+  }
+
+  return { ...doc, activeTabId, tabs };
+}
+
+export function updateTabLabel(doc: TabsDocument, tabId: string, label: string, source: TabLabelSource): TabsDocument {
+  const tabs = doc.tabs.map((t) =>
+    t.id === tabId ? { ...t, label, labelSource: source } : t,
+  );
+  return { ...doc, tabs };
+}
+
+export function updateTabSessionId(doc: TabsDocument, oldId: string, newId: string): TabsDocument {
+  const tabs = doc.tabs.map((t) => (t.id === oldId ? { ...t, id: newId } : t));
+  let activeTabId = doc.activeTabId === oldId ? newId : doc.activeTabId;
+  return { ...doc, activeTabId, tabs };
+}
+
+export function computeOverflowState(
+  viewport: HTMLElement,
+  list: HTMLElement,
+): { showPrev: boolean; showNext: boolean } {
+  if (!viewport.isConnected || !list.isConnected) {
+    return { showPrev: false, showNext: false };
+  }
+
+  return {
+    showPrev: list.scrollLeft > 1,
+    showNext: list.scrollLeft + list.clientWidth < list.scrollWidth - 1,
   };
+}
 
-  const writeSocketData = async (data: Blob | string | ArrayBuffer): Promise<void> => {
-    if (typeof data === 'string') {
-      terminal.write(data);
-      return;
-    }
+class BrowserTabSession {
+  readonly terminal: Terminal;
+  readonly fitAddon: FitAddon;
+  readonly pane: HTMLElement;
+  private socket: WebSocket | null = null;
+  private reconnectTimer: number | null = null;
+  private unloading = false;
+  private currentSessionId: string | null;
+  private readonly onSessionIdUpdate: (oldId: string, newId: string) => void;
+  private readonly onTitleChange: (id: string, title: string) => void;
+  private readonly terminalDataDispose: { dispose(): void };
+  private readonly terminalResizeDispose: { dispose(): void };
 
-    if (data instanceof Blob) {
-      terminal.write(await data.text());
-      return;
-    }
+  constructor(options: {
+    ghostty: Ghostty;
+    paneParent: HTMLElement;
+    sessionId: string | null;
+    onSessionIdUpdate: (oldId: string, newId: string) => void;
+    onTitleChange: (id: string, title: string) => void;
+  }) {
+    this.currentSessionId = options.sessionId;
+    this.onSessionIdUpdate = options.onSessionIdUpdate;
+    this.onTitleChange = options.onTitleChange;
 
-    terminal.write(new TextDecoder().decode(data));
-  };
+    this.terminal = new Terminal({
+      ghostty: options.ghostty,
+      cursorBlink: true,
+      fontSize: TERMINAL_FONT_SIZE,
+      fontFamily: TERMINAL_FONT_FAMILY,
+      scrollback: 10000,
+      theme: {
+        background: TERMINAL_BACKGROUND,
+        foreground: TERMINAL_FOREGROUND,
+      },
+    });
 
-  const connect = () => {
-    socket = new WebSocket(createWebSocketUrl(terminal.cols, terminal.rows));
+    this.fitAddon = new FitAddon();
+    this.terminal.loadAddon(this.fitAddon);
 
-    socket.addEventListener('open', () => {
-      if (!mobileInput.isEnabled()) {
-        terminal.focus();
+    this.pane = document.createElement('div');
+    this.pane.className = 'terminal-pane';
+    this.pane.dataset.tabId = this.id;
+    this.pane.hidden = true;
+
+    this.terminal.open(this.pane);
+    options.paneParent.append(this.pane);
+
+    this.fitAddon.fit();
+    this.fitAddon.observeResize();
+
+    this.terminal.onTitleChange((title: string) => {
+      if (title.length > 0) {
+        this.onTitleChange(this.id, title);
       }
-
-      sendResize(terminal.cols, terminal.rows);
     });
 
-    socket.addEventListener('message', (event) => {
-      void writeSocketData(event.data);
+    this.terminalDataDispose = this.terminal.onData((data) => {
+      this.sendSocketData(data);
     });
 
-    socket.addEventListener('close', () => {
-      if (unloading) {
+    this.terminalResizeDispose = this.terminal.onResize(({ cols, rows }) => {
+      this.sendResize(cols, rows);
+    });
+  }
+
+  get id(): string {
+    return this.currentSessionId ?? '';
+  }
+
+  activate(): void {
+    this.pane.hidden = false;
+    this.fitAddon.fit();
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      this.connect();
+    }
+  }
+
+  deactivate(): void {
+    this.pane.hidden = true;
+  }
+
+  focus(): void {
+    this.terminal.focus();
+  }
+
+  connect(): void {
+    if (this.unloading) {
+      return;
+    }
+    if (this.socket && this.socket.readyState <= WebSocket.CONNECTING) {
+      return;
+    }
+
+    this.socket = new WebSocket(
+      createWebSocketUrl(this.terminal.cols, this.terminal.rows, this.currentSessionId ?? undefined),
+    );
+
+    this.socket.addEventListener('open', () => {
+      this.sendResize(this.terminal.cols, this.terminal.rows);
+    });
+
+    this.socket.addEventListener('message', (event) => {
+      void this.writeSocketData(event.data);
+    });
+
+    this.socket.addEventListener('close', () => {
+      if (this.unloading) {
         return;
       }
 
-      terminal.write('\r\n\u001b[31mConnection lost. Reconnecting...\u001b[0m\r\n');
-      scheduleReconnect();
+      this.terminal.write('\r\n\u001b[31mConnection lost. Reconnecting...\u001b[0m\r\n');
+      this.scheduleReconnect();
     });
-  };
+  }
 
-  terminal.onData((data) => {
-    sendSocketData(data);
-  });
-
-  terminal.onResize(({ cols, rows }) => {
-    sendResize(cols, rows);
-  });
-
-  window.addEventListener('resize', () => {
-    fitAddon.fit();
-  });
-
-  window.addEventListener('beforeunload', () => {
-    unloading = true;
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-      reconnectTimer = null;
+  dispose(): void {
+    this.unloading = true;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
 
-    mobileInput.dispose();
-    socket?.close();
-  });
+    this.terminalDataDispose.dispose();
+    this.terminalResizeDispose.dispose();
+    this.socket?.close();
+    this.pane.remove();
+  }
 
-  connect();
+  sendSocketData(data: string): void {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    this.socket.send(data);
+  }
+
+  private sendResize(cols: number, rows: number): void {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    this.socket.send(JSON.stringify({ type: 'resize', cols, rows }));
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer !== null || this.unloading) {
+      return;
+    }
+
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, RECONNECT_DELAY_MS);
+  }
+
+  private handleControlMessage(text: string): boolean {
+    if (text.charCodeAt(0) !== 0x00) {
+      return false;
+    }
+
+    try {
+      const payload = JSON.parse(text.slice(1).trim());
+      if (payload.type === 'session' && typeof payload.id === 'string') {
+        const oldId = this.currentSessionId;
+        this.currentSessionId = payload.id;
+        if (oldId && oldId !== payload.id) {
+          this.onSessionIdUpdate(oldId, payload.id);
+        }
+
+        return true;
+      }
+    } catch {
+      // Not a valid control message — treat as terminal data.
+    }
+
+    return false;
+  }
+
+  private async writeSocketData(data: Blob | string | ArrayBuffer): Promise<void> {
+    let text: string;
+    if (typeof data === 'string') {
+      text = data;
+    } else if (data instanceof Blob) {
+      text = await data.text();
+    } else {
+      text = new TextDecoder().decode(data);
+    }
+
+    if (this.handleControlMessage(text)) {
+      return;
+    }
+
+    this.terminal.write(text);
+  }
+}
+
+class TabManager {
+  private readonly appRoot: HTMLElement;
+  private readonly panesContainer: HTMLElement;
+  private readonly menuButton: HTMLButtonElement;
+  private readonly stripList: HTMLOListElement;
+  private readonly stripPrev: HTMLButtonElement;
+  private readonly stripNext: HTMLButtonElement;
+  private readonly addButton: HTMLButtonElement;
+  private readonly drawerBackdrop: HTMLElement;
+  private readonly drawer: HTMLElement;
+  private readonly drawerList: HTMLOListElement;
+  private readonly mobileSheet: HTMLElement;
+  private readonly mobileSheetList: HTMLOListElement;
+  private readonly stripViewport: HTMLElement;
+  private readonly ghostty: Ghostty;
+  private readonly mobileInput: MobileInputController;
+  private readonly abortController = new AbortController();
+  private sessions = new Map<string, BrowserTabSession>();
+  private tabsDoc: TabsDocument;
+  private menuOpen = false;
+
+  constructor(options: {
+    appRoot: HTMLElement;
+    ghostty: Ghostty;
+    mobileInput: MobileInputController;
+  }) {
+    this.appRoot = options.appRoot;
+    this.ghostty = options.ghostty;
+    this.mobileInput = options.mobileInput;
+    this.panesContainer = requireElement('terminal-panes');
+    this.menuButton = requireButtonElement(document, '#tab-menu-button');
+    this.stripList = requireElement('tab-strip-list') as HTMLOListElement;
+    this.stripPrev = requireButtonElement(document, '#tab-strip-prev');
+    this.stripNext = requireButtonElement(document, '#tab-strip-next');
+    this.addButton = requireButtonElement(document, '#tab-add-button');
+    this.drawerBackdrop = requireElement('tab-drawer-backdrop');
+    this.drawer = requireElement('tab-drawer');
+    this.drawerList = requireElement('tab-drawer-list') as HTMLOListElement;
+    this.mobileSheet = requireElement('tab-mobile-sheet');
+    this.mobileSheetList = requireElement('tab-mobile-sheet-list') as HTMLOListElement;
+    this.stripViewport = requireElement('tab-strip-viewport');
+
+    // Load or migrate persisted tab state.
+    this.tabsDoc = readTabsDocument() ?? migrateSessionToTabs(readStorageItem(SESSION_ID_STORAGE_KEY));
+    writeTabsDocument(this.tabsDoc);
+  }
+
+  initialize(): void {
+    const signal = this.abortController.signal;
+
+    this.menuButton.addEventListener('click', () => this.toggleMenu(), { signal });
+    this.addButton.addEventListener('click', () => this.addTab(), { signal });
+    this.stripPrev.addEventListener('click', () => this.scrollStrip(-1), { signal });
+    this.stripNext.addEventListener('click', () => this.scrollStrip(1), { signal });
+    this.stripList.addEventListener('click', (e) => this.handleStripClick(e), { signal });
+    this.drawerList.addEventListener('click', (e) => this.handleMenuListClick(e, 'drawer'), { signal });
+    this.mobileSheetList.addEventListener('click', (e) => this.handleMenuListClick(e, 'sheet'), { signal });
+    this.drawerBackdrop.addEventListener('click', () => this.closeMenu(), { signal });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.menuOpen) {
+        this.closeMenu();
+      }
+    }, { signal });
+
+    window.addEventListener('resize', () => {
+      this.fitActiveTab();
+      this.syncOverflow();
+    }, { signal });
+
+    this.stripList.addEventListener('scroll', () => this.syncOverflow(), { signal });
+
+    // Restore all saved tabs (don't connect yet).
+    for (const saved of this.tabsDoc.tabs) {
+      this.restoreTab(saved, false);
+    }
+
+    // Activate the active tab (this connects it).
+    this.activateTab(this.tabsDoc.activeTabId);
+
+    // Connect remaining inactive tabs in the background.
+    for (const [id, session] of this.sessions) {
+      if (id !== this.tabsDoc.activeTabId) {
+        session.connect();
+      }
+    }
+  }
+
+  dispose(): void {
+    this.abortController.abort();
+    for (const session of this.sessions.values()) {
+      session.dispose();
+    }
+  }
+
+  save(): void {
+    writeTabsDocument(this.tabsDoc);
+  }
+
+  private restoreTab(saved: SavedTab, autoConnect: boolean): void {
+    const session = new BrowserTabSession({
+      ghostty: this.ghostty,
+      paneParent: this.panesContainer,
+      sessionId: saved.id,
+      onSessionIdUpdate: (oldId, newId) => this.handleSessionIdUpdate(oldId, newId),
+      onTitleChange: (id, title) => this.handleTitleChange(id, title),
+    });
+    this.sessions.set(saved.id, session);
+    if (autoConnect) {
+      session.connect();
+    }
+  }
+
+  private activateTab(tabId: string): void {
+    const session = this.sessions.get(tabId);
+    if (!session) {
+      return;
+    }
+
+    const prev = this.tabsDoc.activeTabId;
+    if (prev && prev !== tabId) {
+      const prevSession = this.sessions.get(prev);
+      prevSession?.deactivate();
+    }
+
+    this.tabsDoc = { ...this.tabsDoc, activeTabId: tabId };
+    writeTabsDocument(this.tabsDoc);
+
+    session.activate();
+    this.mobileInput.setActiveTabSession({
+      terminalRoot: session.pane,
+      terminal: session.terminal,
+      fitAddon: session.fitAddon,
+      sendData: (data) => session.sendSocketData(data),
+    });
+
+    this.renderStrip();
+    this.renderMenu();
+    this.syncOverflow();
+
+    if (!this.mobileInput.isEnabled()) {
+      session.focus();
+    }
+  }
+
+  private addTab(): void {
+    const { updatedDoc, newTab } = addTabToDocument(this.tabsDoc);
+    this.tabsDoc = updatedDoc;
+    writeTabsDocument(this.tabsDoc);
+
+    const session = new BrowserTabSession({
+      ghostty: this.ghostty,
+      paneParent: this.panesContainer,
+      sessionId: newTab.id,
+      onSessionIdUpdate: (oldId, newId) => this.handleSessionIdUpdate(oldId, newId),
+      onTitleChange: (id, title) => this.handleTitleChange(id, title),
+    });
+    this.sessions.set(newTab.id, session);
+    session.connect();
+    this.activateTab(newTab.id);
+  }
+
+  private closeTab(tabId: string): void {
+    if (this.sessions.size <= 1) {
+      return;
+    }
+
+    const updated = removeTabFromDocument(this.tabsDoc, tabId);
+    if (!updated) {
+      return;
+    }
+
+    const session = this.sessions.get(tabId);
+    if (session) {
+      session.dispose();
+      this.sessions.delete(tabId);
+    }
+
+    this.tabsDoc = updated;
+    writeTabsDocument(this.tabsDoc);
+    this.closeMenu();
+    this.activateTab(this.tabsDoc.activeTabId);
+  }
+
+  private toggleMenu(): void {
+    if (this.menuOpen) {
+      this.closeMenu();
+    } else {
+      this.openMenu();
+    }
+  }
+
+  private openMenu(): void {
+    this.menuOpen = true;
+    this.menuButton.setAttribute('aria-expanded', 'true');
+
+    if (this.mobileInput.isEnabled()) {
+      this.mobileSheet.hidden = false;
+    } else {
+      this.drawerBackdrop.hidden = false;
+      this.drawer.hidden = false;
+    }
+
+    this.renderMenu();
+  }
+
+  private closeMenu(): void {
+    if (!this.menuOpen) {
+      return;
+    }
+
+    this.menuOpen = false;
+    this.menuButton.setAttribute('aria-expanded', 'false');
+    this.drawerBackdrop.hidden = true;
+    this.drawer.hidden = true;
+    this.mobileSheet.hidden = true;
+  }
+
+  private handleStripClick(event: MouseEvent): void {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) {
+      return;
+    }
+
+    const li = target.closest('[data-tab-id]');
+    if (!li) {
+      return;
+    }
+
+    const tabId = (li as HTMLElement).dataset.tabId;
+    if (tabId) {
+      this.activateTab(tabId);
+    }
+  }
+
+  private handleMenuListClick(event: MouseEvent, mode: 'drawer' | 'sheet'): void {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) {
+      return;
+    }
+
+    // Check for close button click.
+    const closeBtn = target.closest('.tab-drawer-close');
+    if (closeBtn) {
+      const li = closeBtn.closest('[data-tab-id]');
+      const tabId = (li as HTMLElement)?.dataset.tabId;
+      if (tabId) {
+        this.closeTab(tabId);
+      }
+      return;
+    }
+
+    // Tab row click — switch and close menu.
+    const li = target.closest('[data-tab-id]');
+    const tabId = (li as HTMLElement)?.dataset.tabId;
+    if (tabId) {
+      this.closeMenu();
+      this.activateTab(tabId);
+    }
+  }
+
+  private handleSessionIdUpdate(oldId: string, newId: string): void {
+    const session = this.sessions.get(oldId);
+    if (session) {
+      this.sessions.delete(oldId);
+      this.sessions.set(newId, session);
+    }
+
+    this.tabsDoc = updateTabSessionId(this.tabsDoc, oldId, newId);
+    writeTabsDocument(this.tabsDoc);
+    this.renderStrip();
+  }
+
+  private handleTitleChange(tabId: string, title: string): void {
+    const saved = this.tabsDoc.tabs.find((t) => t.id === tabId);
+    if (saved && saved.labelSource === 'terminal' && saved.label === title) {
+      return;
+    }
+
+    this.tabsDoc = updateTabLabel(this.tabsDoc, tabId, title, 'terminal');
+    writeTabsDocument(this.tabsDoc);
+    this.renderStrip();
+    if (this.menuOpen) {
+      this.renderMenu();
+    }
+  }
+
+  private fitActiveTab(): void {
+    const session = this.sessions.get(this.tabsDoc.activeTabId);
+    if (session) {
+      session.fitAddon.fit();
+    }
+  }
+
+  private scrollStrip(direction: -1 | 1): void {
+    const amount = this.stripViewport.clientWidth * direction;
+    this.stripList.scrollBy({ left: amount, behavior: 'smooth' });
+  }
+
+  private syncOverflow(): void {
+    const { showPrev, showNext } = computeOverflowState(this.stripViewport, this.stripList);
+    this.stripPrev.hidden = !showPrev;
+    this.stripNext.hidden = !showNext;
+  }
+
+  private renderStrip(): void {
+    const fragment = document.createDocumentFragment();
+    for (const tab of this.tabsDoc.tabs) {
+      const li = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tab-strip-item';
+      button.textContent = tab.label;
+      button.dataset.tabId = tab.id;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', tab.id === this.tabsDoc.activeTabId ? 'true' : 'false');
+      if (tab.id === this.tabsDoc.activeTabId) {
+        button.dataset.active = 'true';
+      }
+
+      li.append(button);
+      fragment.append(li);
+    }
+
+    this.stripList.replaceChildren(fragment);
+
+    // Scroll active tab into view.
+    const activeBtn = this.stripList.querySelector('[data-active="true"]');
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
+
+    this.syncOverflow();
+  }
+
+  private renderMenu(): void {
+    const drawerFragment = document.createDocumentFragment();
+    const sheetFragment = document.createDocumentFragment();
+
+    for (const tab of this.tabsDoc.tabs) {
+      const li = document.createElement('li');
+      const row = document.createElement('div');
+      row.setAttribute('role', 'button');
+      row.setAttribute('tabindex', '0');
+      row.className = 'tab-drawer-item';
+      row.dataset.tabId = tab.id;
+      if (tab.id === this.tabsDoc.activeTabId) {
+        row.dataset.active = 'true';
+      }
+
+      const label = document.createElement('span');
+      label.className = 'tab-drawer-label';
+      label.textContent = tab.label;
+
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'tab-drawer-close';
+      close.textContent = '×';
+      close.setAttribute('aria-label', `Close ${tab.label}`);
+
+      row.append(label, close);
+      li.append(row);
+      drawerFragment.append(li);
+      sheetFragment.append(li.cloneNode(true));
+    }
+
+    this.drawerList.replaceChildren(drawerFragment);
+    this.mobileSheetList.replaceChildren(sheetFragment);
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  const appRoot = requireElement('app');
+  const [ghostty] = await Promise.all([Ghostty.load('/ghostty-vt.wasm'), loadTerminalSymbolFont()]);
+
+  const mobileInput = new MobileInputController({
+    appRoot,
+    terminalRoot: document.createElement('div'),
+    terminal: new Terminal({ ghostty, scrollback: 10000 }),
+    fitAddon: new FitAddon(),
+    sendData: () => {},
+  });
+  mobileInput.initialize();
+
+  const tabManager = new TabManager({ appRoot, ghostty, mobileInput });
+  tabManager.initialize();
+
+  window.addEventListener('beforeunload', () => {
+    tabManager.save();
+  });
 }
 
 class MobileInputController {
   private readonly appRoot: HTMLElement;
-  private readonly terminalRoot: HTMLElement;
-  private readonly terminal: Terminal;
-  private readonly fitAddon: FitAddon;
-  private readonly sendData: (data: string) => void;
+  private terminalRoot: HTMLElement;
+  private terminal: Terminal;
+  private fitAddon: FitAddon;
+  private sendData: (data: string) => void;
   private readonly controls: HTMLElement;
   private readonly trigger: HTMLButtonElement;
   private readonly fallbackBanner: HTMLElement;
@@ -829,6 +1411,19 @@ class MobileInputController {
 
   isEnabled(): boolean {
     return this.state.enabled;
+  }
+
+  setActiveTabSession(options: {
+    terminalRoot: HTMLElement;
+    terminal: Terminal;
+    fitAddon: FitAddon;
+    sendData: (data: string) => void;
+  }): void {
+    this.terminalRoot = options.terminalRoot;
+    this.terminal = options.terminal;
+    this.fitAddon = options.fitAddon;
+    this.sendData = options.sendData;
+    this.scheduleFit();
   }
 
   handleTerminalTap(): boolean {
@@ -1586,12 +2181,14 @@ function requireButtonElement(parent: ParentNode, selector: string): HTMLButtonE
 
   return element;
 }
-
-function createWebSocketUrl(cols: number, rows: number): string {
+function createWebSocketUrl(cols: number, rows: number, sessionId?: string): string {
   const url = new URL('/ws', window.location.href);
   url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('cols', String(cols));
   url.searchParams.set('rows', String(rows));
+  if (sessionId != null) {
+    url.searchParams.set('id', sessionId);
+  }
   return url.toString();
 }
 

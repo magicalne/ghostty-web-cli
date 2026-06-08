@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  generateTabLabel,
+  createInitialTabsDocument,
+  migrateSessionToTabs,
+  readTabsDocument,
+  addTabToDocument,
+  removeTabFromDocument,
+  updateTabLabel,
+  updateTabSessionId,
   applyTextModifiers,
   consumeModifierState,
   createMobileKeyboardState,
@@ -284,5 +292,97 @@ describe('tmux prefix and repeat helpers', () => {
     expect(isRepeatableInput({ kind: 'tmux', action: 'pane-next' })).toBe(false);
     expect(isRepeatableInput({ kind: 'tmux', action: 'split-horizontal' })).toBe(false);
     expect(isRepeatableInput({ kind: 'text' })).toBe(false);
+  });
+});
+
+
+describe('tab label generation', () => {
+  test('generates labels from index', () => {
+    expect(generateTabLabel(1)).toBe('Tab 1');
+    expect(generateTabLabel(3)).toBe('Tab 3');
+  });
+});
+
+describe('tabs document migration', () => {
+  test('migrates from an existing session id', () => {
+    const doc = migrateSessionToTabs('abc-123');
+    expect(doc.activeTabId).toBe('abc-123');
+    expect(doc.nextGeneratedIndex).toBe(2);
+    expect(doc.tabs).toHaveLength(1);
+    expect(doc.tabs[0].id).toBe('abc-123');
+    expect(doc.tabs[0].label).toBe('Tab 1');
+    expect(doc.tabs[0].labelSource).toBe('generated');
+  });
+
+  test('creates a fresh document when no session id exists', () => {
+    const doc = migrateSessionToTabs(null);
+    expect(doc.activeTabId).toBeTruthy();
+    expect(doc.nextGeneratedIndex).toBe(2);
+    expect(doc.tabs).toHaveLength(1);
+  });
+});
+
+describe('tabs document operations', () => {
+  test('adds a tab with a generated label', () => {
+    const doc = createInitialTabsDocument('id-1');
+    const { updatedDoc, newTab } = addTabToDocument(doc);
+    expect(updatedDoc.tabs).toHaveLength(2);
+    expect(updatedDoc.nextGeneratedIndex).toBe(3);
+    expect(newTab.label).toBe('Tab 2');
+    expect(newTab.labelSource).toBe('generated');
+    expect(updatedDoc.activeTabId).toBe('id-1');
+  });
+
+  test('removes a non-active tab and keeps active', () => {
+    const doc = createInitialTabsDocument('id-1');
+    const { updatedDoc } = addTabToDocument(doc);
+    const secondId = updatedDoc.tabs[1].id;
+    const result = removeTabFromDocument(updatedDoc, secondId);
+    expect(result).not.toBeNull();
+    expect(result!.tabs).toHaveLength(1);
+    expect(result!.activeTabId).toBe('id-1');
+  });
+
+  test('removes active tab and selects the next tab', () => {
+    const doc = createInitialTabsDocument('id-1');
+    const { updatedDoc } = addTabToDocument(doc);
+    const result = removeTabFromDocument(updatedDoc, 'id-1');
+    expect(result).not.toBeNull();
+    expect(result!.activeTabId).toBe(updatedDoc.tabs[1].id);
+  });
+
+  test('removes last tab and returns null', () => {
+    const doc = createInitialTabsDocument('id-1');
+    const result = removeTabFromDocument(doc, 'id-1');
+    expect(result).toBeNull();
+  });
+
+  test('removing non-existent tab returns doc unchanged', () => {
+    const doc = createInitialTabsDocument('id-1');
+    const result = removeTabFromDocument(doc, 'nonexistent');
+    expect(result).toBe(doc);
+  });
+
+  test('updates tab label', () => {
+    const doc = createInitialTabsDocument('id-1');
+    const updated = updateTabLabel(doc, 'id-1', 'logs', 'terminal');
+    expect(updated.tabs[0].label).toBe('logs');
+    expect(updated.tabs[0].labelSource).toBe('terminal');
+  });
+
+  test('updates session id and active tab id', () => {
+    const doc = createInitialTabsDocument('old-id');
+    const updated = updateTabSessionId(doc, 'old-id', 'new-id');
+    expect(updated.tabs[0].id).toBe('new-id');
+    expect(updated.activeTabId).toBe('new-id');
+  });
+
+  test('updates session id without affecting active tab when not matching', () => {
+    const doc = createInitialTabsDocument('id-1');
+    const { updatedDoc } = addTabToDocument(doc);
+    const secondId = updatedDoc.tabs[1].id;
+    const updated = updateTabSessionId(updatedDoc, secondId, 'new-id');
+    expect(updated.activeTabId).toBe('id-1');
+    expect(updated.tabs[1].id).toBe('new-id');
   });
 });
