@@ -24,7 +24,6 @@ describe('startServer', () => {
       const indexText = await indexResponse.text();
       expect(indexText).toContain('id="terminal"');
       expect(indexText).toContain('id="mobile-trigger"');
-      expect(indexText).toContain('id="mobile-fullscreen-scrim"');
       expect(indexText).toContain('id="mobile-command-rail"');
       expect(indexText).toContain('id="mobile-layer-rail"');
       expect(indexText).toContain('id="mobile-fallback-banner"');
@@ -43,7 +42,6 @@ describe('startServer', () => {
       expect(cssText).toContain('#terminal');
       expect(cssText).toContain('#mobile-command-rail');
       expect(cssText).toContain('#mobile-trigger');
-      expect(cssText).toContain('#mobile-fullscreen-scrim');
       expect(cssText).toContain('#mobile-utility-rail');
       expect(cssText).toContain('.mobile-native-input');
       expect(cssText).toContain('Symbols Nerd Font Mono');

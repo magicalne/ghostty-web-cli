@@ -130,29 +130,6 @@ textarea {
   line-height: 1;
 }
 
-#mobile-fullscreen-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  background: linear-gradient(180deg, rgba(2, 6, 23, 0.36), rgba(2, 6, 23, 0.78));
-  pointer-events: auto;
-}
-
-#mobile-fullscreen-message {
-  max-width: min(22rem, 100%);
-  margin: 0;
-  padding: 0.8rem 0.95rem;
-  border: 1px solid rgba(96, 165, 250, 0.28);
-  border-radius: 0.95rem;
-  background: rgba(2, 6, 23, 0.88);
-  color: var(--text-color);
-  text-align: center;
-  line-height: 1.4;
-}
 #app[data-mobile-orientation='landscape'] #mobile-trigger {
   min-width: 7rem;
   padding-inline: 1rem;

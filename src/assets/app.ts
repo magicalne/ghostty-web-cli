@@ -731,7 +731,6 @@ class MobileInputController {
   private readonly sendData: (data: string) => void;
   private readonly controls: HTMLElement;
   private readonly trigger: HTMLButtonElement;
-  private readonly fullscreenScrim: HTMLElement;
   private readonly fallbackBanner: HTMLElement;
   private readonly workspace: HTMLElement;
   private readonly prefixButton: HTMLButtonElement;
@@ -764,7 +763,6 @@ class MobileInputController {
     this.sendData = options.sendData;
     this.controls = requireElement('mobile-controls');
     this.trigger = requireButtonElement(document, '#mobile-trigger');
-    this.fullscreenScrim = requireElement('mobile-fullscreen-scrim');
     this.fallbackBanner = requireElement('mobile-fallback-banner');
     this.workspace = requireElement('mobile-workspace');
     this.prefixButton = requireButtonElement(document, '#mobile-prefix-button');
@@ -1200,7 +1198,6 @@ class MobileInputController {
   private render(): void {
     this.syncFullscreenState();
     const mode = deriveMobileMode(this.state);
-    const fullscreenLockActive = this.state.enabled && mode !== 'closed' && this.fullscreenActive;
 
     this.appRoot.dataset.mobileControls = this.state.enabled ? 'enabled' : 'hidden';
     this.appRoot.dataset.mobileOrientation = this.state.orientation;
@@ -1218,7 +1215,6 @@ class MobileInputController {
       this.state.orientation === 'landscape' ? 'Show custom keyboard workspace' : 'Open custom keyboard',
     );
 
-    this.fullscreenScrim.hidden = !fullscreenLockActive;
     this.workspace.hidden = mode !== 'open';
     this.fallbackBanner.hidden = mode !== 'fallback';
     this.input.tabIndex = mode === 'fallback' ? 0 : -1;
