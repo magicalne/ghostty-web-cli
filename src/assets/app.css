@@ -437,28 +437,19 @@ textarea {
   display: contents;
 }
 
-#mobile-more-toggle[aria-expanded='true'] {
+#mobile-more-toggle[aria-pressed='true'] {
   background: var(--key-background-active);
   border-color: var(--accent);
 }
 
-#mobile-more-tray {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.4rem;
+/* Each page's keys join the bar's flex wrap; only the active page contributes
+   its keys (the hidden page is removed from layout entirely). */
+.mk-page {
+  display: contents;
 }
 
-.mk-group {
-  display: flex;
-  gap: 0.3rem;
-  flex-wrap: wrap;
-}
-
-.mk-group + .mk-group {
-  margin-left: 0.4rem;
-  padding-left: 0.5rem;
-  border-left: 1px solid var(--border-color);
+.mk-page[hidden] {
+  display: none;
 }
 
 #mobile-keyboard-toggle,

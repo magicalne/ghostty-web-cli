@@ -24,7 +24,7 @@ describe('startServer', () => {
       const indexText = await indexResponse.text();
       expect(indexText).toContain('id="terminal-panes"');
         expect(indexText).toContain('id="mobile-key-bar"');
-        expect(indexText).toContain('id="mobile-more-tray"');
+        expect(indexText).toContain('id="mobile-key-page-more"');
         expect(indexText).toContain('id="mobile-keyboard-toggle"');
         expect(indexText).toContain('id="mobile-fullscreen-toggle"');
         expect(indexText).toContain('data-modifier="ctrl"');
@@ -49,7 +49,7 @@ describe('startServer', () => {
       expect(cssText).toContain('.tab-strip-item');
       expect(cssText).toContain('#tab-drawer');
       expect(cssText).toContain('#tab-mobile-sheet');
-      expect(cssText).toContain('#mobile-more-tray');
+      expect(cssText).toContain('.mk-page');
       expect(cssText).toContain('.mobile-native-input');
       expect(cssText).toContain('Symbols Nerd Font Mono');
       expect(cssText).toContain('/SymbolsNerdFontMono-Regular.ttf');

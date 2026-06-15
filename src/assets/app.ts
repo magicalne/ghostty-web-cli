@@ -1294,7 +1294,9 @@ class MobileInputController {
   private readonly controls: HTMLElement;
   private readonly keyBar: HTMLElement;
   private readonly moreToggle: HTMLButtonElement;
-  private readonly moreTray: HTMLElement;
+  private readonly primaryPage: HTMLElement;
+  private readonly morePage: HTMLElement;
+  private morePageActive = false;
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly keyboardToggle: HTMLButtonElement;
   private readonly modifierButtons: Record<ModifierName, HTMLButtonElement>;
@@ -1323,7 +1325,8 @@ class MobileInputController {
     this.controls = requireElement('mobile-controls');
     this.keyBar = requireElement('mobile-key-bar');
     this.moreToggle = requireButtonElement(document, '#mobile-more-toggle');
-    this.moreTray = requireElement('mobile-more-tray');
+    this.primaryPage = requireElement('mobile-key-page-primary');
+    this.morePage = requireElement('mobile-key-page-more');
     this.fullscreenButton = requireButtonElement(document, '#mobile-fullscreen-toggle');
     this.keyboardToggle = requireButtonElement(document, '#mobile-keyboard-toggle');
     this.modifierButtons = {
@@ -1342,8 +1345,6 @@ class MobileInputController {
     const signal = this.abortController.signal;
     this.keyBar.addEventListener('click', this.handleBarClick, { signal });
     this.keyBar.addEventListener('pointerdown', this.handleBarPointerDown, { signal });
-    this.moreTray.addEventListener('click', this.handleBarClick, { signal });
-    this.moreTray.addEventListener('pointerdown', this.handleBarPointerDown, { signal });
     this.moreToggle.addEventListener('click', this.handleMoreToggleClick, { signal });
     this.fullscreenButton.addEventListener('click', this.handleFullscreenClick, { signal });
     this.keyboardToggle.addEventListener('click', this.handleKeyboardToggleClick, { signal });
@@ -1403,9 +1404,6 @@ class MobileInputController {
 
     event.preventDefault();
 
-    if (button.closest('#mobile-more-tray')) {
-      this.setMoreTrayHidden(true);
-    }
 
     if (dispatch.kind === 'special') {
       this.setPressedButton(button);
@@ -1434,9 +1432,6 @@ class MobileInputController {
     }
 
     event.preventDefault();
-    if (button.closest('#mobile-more-tray')) {
-      this.setMoreTrayHidden(true);
-    }
 
     this.executeDispatch(dispatch);
   };
@@ -1447,8 +1442,7 @@ class MobileInputController {
     }
 
     event.preventDefault();
-    this.setMoreTrayHidden(!this.moreTray.hidden);
-    this.render();
+    this.setMorePageActive(!this.morePageActive);
   };
 
   private readonly handleFullscreenClick = (event: MouseEvent): void => {
@@ -1618,7 +1612,7 @@ class MobileInputController {
 
     if (!this.enabled) {
       this.stopRepeat();
-      this.setMoreTrayHidden(true);
+      this.setMorePageActive(false);
       this.input.blur();
       this.keyboardOpen = false;
       this.clearInput();
@@ -1695,9 +1689,12 @@ class MobileInputController {
     this.focusInput();
   }
 
-  private setMoreTrayHidden(hidden: boolean): void {
-    this.moreTray.hidden = hidden;
-    this.moreToggle.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+  private setMorePageActive(active: boolean): void {
+    this.morePageActive = active;
+    this.primaryPage.hidden = active;
+    this.morePage.hidden = !active;
+    this.moreToggle.setAttribute('aria-pressed', active ? 'true' : 'false');
+    this.moreToggle.setAttribute('aria-label', active ? 'Return to primary keys' : 'Show more keys');
   }
 
   private focusInput(): void {
@@ -1719,7 +1716,7 @@ class MobileInputController {
 
     this.controls.hidden = !this.enabled;
     if (!this.enabled) {
-      this.setMoreTrayHidden(true);
+      this.setMorePageActive(false);
     }
 
     this.syncModifierButtons();
@@ -1740,8 +1737,6 @@ class MobileInputController {
 
   private syncUtilityControls(): void {
     const showFullscreenToggle = this.enabled && (this.fullscreenSupported || this.fullscreenActive);
-
-    this.moreToggle.setAttribute('aria-expanded', this.moreTray.hidden ? 'false' : 'true');
 
     this.fullscreenButton.hidden = !showFullscreenToggle;
     this.fullscreenButton.setAttribute('aria-pressed', this.fullscreenActive ? 'true' : 'false');

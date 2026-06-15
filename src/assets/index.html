@@ -46,30 +46,28 @@
       </section>
       <section id="mobile-controls" hidden aria-label="Terminal key bar">
         <div id="mobile-key-bar" role="toolbar" aria-label="Special keys">
-          <button type="button" class="mk mk--modifier" data-modifier="ctrl" aria-pressed="false">Ctrl</button>
-          <button type="button" class="mk mk--modifier" data-modifier="alt" aria-pressed="false">Alt</button>
-          <button type="button" class="mk mk--modifier" data-modifier="shift" aria-pressed="false">Shift</button>
-          <button type="button" class="mk" data-action="escape">Esc</button>
-          <button type="button" class="mk" data-action="tab">Tab</button>
-          <div class="mk-arrows" role="group" aria-label="Arrow keys">
-            <button type="button" class="mk" data-action="arrow-left" aria-label="Left">←</button>
-            <button type="button" class="mk" data-action="arrow-up" aria-label="Up">↑</button>
-            <button type="button" class="mk" data-action="arrow-down" aria-label="Down">↓</button>
-            <button type="button" class="mk" data-action="arrow-right" aria-label="Right">→</button>
+          <div class="mk-page" id="mobile-key-page-primary">
+            <button type="button" class="mk mk--modifier" data-modifier="ctrl" aria-pressed="false">Ctrl</button>
+            <button type="button" class="mk mk--modifier" data-modifier="alt" aria-pressed="false">Alt</button>
+            <button type="button" class="mk mk--modifier" data-modifier="shift" aria-pressed="false">Shift</button>
+            <button type="button" class="mk" data-action="escape">Esc</button>
+            <button type="button" class="mk" data-action="tab">Tab</button>
+            <div class="mk-arrows" role="group" aria-label="Arrow keys">
+              <button type="button" class="mk" data-action="arrow-left" aria-label="Left">←</button>
+              <button type="button" class="mk" data-action="arrow-up" aria-label="Up">↑</button>
+              <button type="button" class="mk" data-action="arrow-down" aria-label="Down">↓</button>
+              <button type="button" class="mk" data-action="arrow-right" aria-label="Right">→</button>
+            </div>
           </div>
-          <button type="button" class="mk mk--more" id="mobile-more-toggle" aria-expanded="false" aria-controls="mobile-more-tray" aria-label="More keys">⋯</button>
-        </div>
-        <div id="mobile-more-tray" hidden role="dialog" aria-label="More keys">
-          <div class="mk-group" role="group" aria-label="Navigation">
+          <div class="mk-page" id="mobile-key-page-more" hidden>
             <button type="button" class="mk" data-action="home">Home</button>
             <button type="button" class="mk" data-action="end">End</button>
             <button type="button" class="mk" data-action="page-up">PgUp</button>
             <button type="button" class="mk" data-action="page-down">PgDn</button>
-          </div>
-          <div class="mk-group" role="group" aria-label="View">
             <button type="button" class="mk" id="mobile-fullscreen-toggle" aria-pressed="false">Full</button>
             <button type="button" class="mk" id="mobile-keyboard-toggle" aria-pressed="false" aria-label="Toggle system keyboard">Keyboard</button>
           </div>
+          <button type="button" class="mk mk--more" id="mobile-more-toggle" aria-pressed="false" aria-label="Show more keys">⋯</button>
         </div>
         <label class="sr-only" for="mobile-input">Terminal text input</label>
         <textarea
