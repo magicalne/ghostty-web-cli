@@ -12,23 +12,11 @@ import {
   applyTextModifiers,
   clientToCell,
   consumeModifierState,
-  createMobileKeyboardState,
-  deriveMobileMode,
   deriveOrientation,
   deriveViewportState,
   encodeSgrMouse,
-  encodeTmuxAction,
-  formatTmuxPrefixPreset,
   isPhoneSizedTouchDevice,
   isRepeatableInput,
-  parseLandscapeOpenPreference,
-  parseTmuxPrefixPreset,
-  resolveTextKey,
-  selectKeyboardLayer,
-  setKeyboardVisibility,
-  setMobileOrientation,
-  setNativeFallbackActive,
-  setTmuxPrefixPreset,
   toggleModifierState,
   type ModifierState,
 } from '../src/assets/app.ts';
@@ -123,97 +111,6 @@ describe('applyTextModifiers', () => {
   });
 });
 
-describe('mobile keyboard state', () => {
-  test('defaults portrait sessions to a closed deck and stores preferences separately', () => {
-    const state = createMobileKeyboardState({
-      enabled: true,
-      orientation: 'portrait',
-      preferences: {
-        landscapeOpen: false,
-        prefixPreset: 'ctrl-space',
-      },
-    });
-
-    expect(state).toMatchObject({
-      enabled: true,
-      orientation: 'portrait',
-      portraitOpen: false,
-      landscapeOpen: false,
-      fallbackActive: false,
-      activeLayer: 'alpha',
-      prefixPreset: 'ctrl-space',
-    });
-    expect(deriveMobileMode(state)).toBe('closed');
-  });
-
-  test('restores the previous portrait choice after rotating back from landscape', () => {
-    const portraitOpen = setKeyboardVisibility(
-      createMobileKeyboardState({
-        enabled: true,
-        orientation: 'portrait',
-        preferences: { landscapeOpen: false },
-      }),
-      true,
-    );
-
-    const landscape = setMobileOrientation(portraitOpen, 'landscape');
-    expect(deriveMobileMode(landscape)).toBe('closed');
-
-    const portraitAgain = setMobileOrientation(landscape, 'portrait');
-    expect(deriveMobileMode(portraitAgain)).toBe('open');
-    expect(portraitAgain.portraitOpen).toBe(true);
-    expect(portraitAgain.landscapeOpen).toBe(false);
-  });
-
-  test('uses fallback mode without discarding the underlying deck state', () => {
-    const openState = setKeyboardVisibility(
-      createMobileKeyboardState({
-        enabled: true,
-        orientation: 'landscape',
-      }),
-      true,
-    );
-
-    const fallbackState = setNativeFallbackActive(openState, true);
-    expect(deriveMobileMode(fallbackState)).toBe('fallback');
-
-    const restored = setNativeFallbackActive(fallbackState, false);
-    expect(deriveMobileMode(restored)).toBe('open');
-    expect(restored.landscapeOpen).toBe(true);
-  });
-
-
-  test('tracks layer and prefix selections independently', () => {
-    const initial = createMobileKeyboardState({
-      enabled: true,
-      orientation: 'portrait',
-    });
-
-    const layerSelected = selectKeyboardLayer(initial, 'tmux');
-    const prefixSelected = setTmuxPrefixPreset(layerSelected, 'ctrl-a');
-
-    expect(prefixSelected.activeLayer).toBe('tmux');
-    expect(prefixSelected.prefixPreset).toBe('ctrl-a');
-  });
-
-  test('preserves layer and prefix selections across orientation changes', () => {
-    const initial = createMobileKeyboardState({
-      enabled: true,
-      orientation: 'portrait',
-      preferences: { landscapeOpen: false, prefixPreset: 'ctrl-space' },
-    });
-
-    const configured = setTmuxPrefixPreset(selectKeyboardLayer(initial, 'tmux'), 'ctrl-a');
-    const landscape = setMobileOrientation(configured, 'landscape');
-    const portraitAgain = setMobileOrientation(landscape, 'portrait');
-
-    expect(landscape.activeLayer).toBe('tmux');
-    expect(landscape.prefixPreset).toBe('ctrl-a');
-    expect(portraitAgain.activeLayer).toBe('tmux');
-    expect(portraitAgain.prefixPreset).toBe('ctrl-a');
-  });
-});
-
 describe('orientation and viewport helpers', () => {
   test('derives orientation from the current viewport shape', () => {
     expect(deriveOrientation({ viewportWidth: 390, viewportHeight: 844 })).toBe('portrait');
@@ -245,55 +142,11 @@ describe('orientation and viewport helpers', () => {
   });
 });
 
-describe('text key resolution', () => {
-  test('resolves shifted alpha keys for momentary shift input', () => {
-    expect(resolveTextKey({ normal: 'a', shifted: 'A' }, 'armed')).toEqual({
-      output: 'A',
-      label: 'A',
-      ariaLabel: undefined,
-    });
-  });
-
-  test('resolves shifted symbol variants while keeping explicit labels', () => {
-    expect(resolveTextKey({ normal: '1', shifted: '!', label: '1' }, 'locked')).toEqual({
-      output: '!',
-      label: '1',
-      ariaLabel: undefined,
-    });
-
-    expect(resolveTextKey({ normal: ' ', shifted: ' ', label: 'Space' }, 'locked')).toEqual({
-      output: ' ',
-      label: 'Space',
-      ariaLabel: undefined,
-    });
-  });
-});
-
-describe('tmux prefix and repeat helpers', () => {
-  test('parses persisted prefix and landscape preferences defensively', () => {
-    expect(parseTmuxPrefixPreset('ctrl-a')).toBe('ctrl-a');
-    expect(parseTmuxPrefixPreset('unexpected')).toBe('ctrl-space');
-    expect(parseLandscapeOpenPreference('false')).toBe(false);
-    expect(parseLandscapeOpenPreference('unexpected')).toBe(true);
-  });
-
-  test('formats prefix labels and encodes tmux shortcut sequences', () => {
-    expect(formatTmuxPrefixPreset('ctrl-space')).toBe('Ctrl-Space');
-    expect(encodeTmuxAction('prefix', 'ctrl-b')).toBe('\u0002');
-    expect(encodeTmuxAction('split-vertical', 'ctrl-a')).toBe('\u0001%');
-    expect(encodeTmuxAction('pane-left', 'ctrl-b')).toBe('\u0002\u001b[D');
-    expect(encodeTmuxAction('pane-down', 'ctrl-space')).toBe('\u0000\u001b[B');
-    expect(encodeTmuxAction('copy-mode', 'ctrl-space')).toBe('\u0000[');
-  });
-
+describe('repeat helpers', () => {
   test('repeats only navigation and backspace inputs', () => {
     expect(isRepeatableInput({ kind: 'special', action: 'backspace' })).toBe(true);
     expect(isRepeatableInput({ kind: 'special', action: 'arrow-left' })).toBe(true);
     expect(isRepeatableInput({ kind: 'special', action: 'tab' })).toBe(false);
-    expect(isRepeatableInput({ kind: 'tmux', action: 'pane-left' })).toBe(false);
-    expect(isRepeatableInput({ kind: 'tmux', action: 'pane-next' })).toBe(false);
-    expect(isRepeatableInput({ kind: 'tmux', action: 'split-horizontal' })).toBe(false);
-    expect(isRepeatableInput({ kind: 'text' })).toBe(false);
   });
 });
 

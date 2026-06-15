@@ -34,17 +34,6 @@
       </nav>
       <section id="terminal-shell">
         <div id="terminal-panes" aria-label="Terminal panes"></div>
-        <button
-          id="mobile-trigger"
-          type="button"
-          class="mobile-floating-trigger"
-          hidden
-          aria-controls="mobile-controls"
-          aria-expanded="false"
-          aria-label="Open custom keyboard"
-        >
-          ●
-        </button>
         <div id="tab-drawer-backdrop" hidden></div>
         <div id="tab-drawer" hidden role="dialog" aria-label="Tab menu">
           <h2 id="tab-drawer-heading">Tabs</h2>
@@ -55,140 +44,35 @@
           <ol id="tab-mobile-sheet-list" aria-label="Tab list"></ol>
         </div>
       </section>
-      <section id="mobile-controls" hidden aria-label="Phone terminal keyboard">
-        <div id="mobile-fallback-banner" hidden role="status" aria-live="polite">
-          <p id="mobile-fallback-message">System keyboard active. Terminal output may be partially obscured.</p>
-          <button id="mobile-return-button" type="button" class="mobile-chip-button">
-            Return to custom keyboard
-          </button>
+      <section id="mobile-controls" hidden aria-label="Terminal key bar">
+        <div id="mobile-key-bar" role="toolbar" aria-label="Special keys">
+          <button type="button" class="mk mk--modifier" data-modifier="ctrl" aria-pressed="false">Ctrl</button>
+          <button type="button" class="mk mk--modifier" data-modifier="alt" aria-pressed="false">Alt</button>
+          <button type="button" class="mk mk--modifier" data-modifier="shift" aria-pressed="false">Shift</button>
+          <span class="mk-sep" aria-hidden="true"></span>
+          <button type="button" class="mk" data-action="escape">Esc</button>
+          <button type="button" class="mk" data-action="tab">Tab</button>
+          <div class="mk-arrows" role="group" aria-label="Arrow keys">
+            <button type="button" class="mk" data-action="arrow-left" aria-label="Left">←</button>
+            <button type="button" class="mk" data-action="arrow-up" aria-label="Up">↑</button>
+            <button type="button" class="mk" data-action="arrow-down" aria-label="Down">↓</button>
+            <button type="button" class="mk" data-action="arrow-right" aria-label="Right">→</button>
+          </div>
+          <button type="button" class="mk mk--more" id="mobile-more-toggle" aria-expanded="false" aria-controls="mobile-more-tray" aria-label="More keys">⋯</button>
         </div>
-        <div id="mobile-workspace" aria-label="Custom terminal keyboard">
-          <div id="mobile-command-rail" role="toolbar" aria-label="Terminal command keys">
-            <div id="mobile-prefix-control">
-              <button
-                id="mobile-prefix-button"
-                type="button"
-                class="mobile-key mobile-key--tmux"
-                data-tmux-action="prefix"
-                aria-describedby="mobile-prefix-hint"
-              >
-                Prefix
-              </button>
-              <label class="mobile-prefix-select" for="mobile-prefix-select">
-                <span class="sr-only">Tmux prefix preset</span>
-                <select id="mobile-prefix-select" aria-label="Tmux prefix preset">
-                  <option value="ctrl-space" selected>Ctrl-Space</option>
-                  <option value="ctrl-a">Ctrl-A</option>
-                  <option value="ctrl-b">Ctrl-B</option>
-                </select>
-              </label>
-              <div id="mobile-utility-rail" role="group" aria-label="Keyboard view controls">
-                <button id="mobile-fullscreen-toggle" type="button" class="mobile-chip-button" aria-pressed="false" aria-label="Enter browser fullscreen" hidden>
-                  Full
-                </button>
-                <button id="mobile-dismiss" type="button" class="mobile-chip-button">Dismiss</button>
-              </div>
-              <p id="mobile-prefix-hint" class="sr-only">
-                Choose the tmux prefix preset and use Prefix to send it.
-              </p>
-            </div>
-            <button type="button" class="mobile-key" data-action="escape">Esc</button>
-            <button type="button" class="mobile-key" data-action="tab">Tab</button>
-            <button type="button" class="mobile-key mobile-key--modifier" data-modifier="ctrl">Ctrl</button>
-            <button type="button" class="mobile-key mobile-key--modifier" data-modifier="alt">Alt</button>
-            <button type="button" class="mobile-key mobile-key--modifier" data-modifier="shift">⇧</button>
-            <button type="button" class="mobile-key mobile-key--tmux" data-tmux-action="window-prev" aria-label="Previous tmux window">
-              Win ←
-            </button>
-            <button type="button" class="mobile-key mobile-key--tmux" data-tmux-action="window-next" aria-label="Next tmux window">
-              Win →
-            </button>
-            <button type="button" class="mobile-key mobile-key--tmux" data-tmux-action="pane-next" aria-label="Next tmux pane">
-              Pane
-            </button>
-            <button
-              type="button"
-              class="mobile-key mobile-key--tmux"
-              data-tmux-action="pane-left"
-              data-mobile-visibility="landscape"
-              aria-label="Pane left"
-            >
-              ←
-            </button>
-            <button
-              type="button"
-              class="mobile-key mobile-key--tmux"
-              data-tmux-action="pane-up"
-              data-mobile-visibility="landscape"
-              aria-label="Pane up"
-            >
-              ↑
-            </button>
-            <button
-              type="button"
-              class="mobile-key mobile-key--tmux"
-              data-tmux-action="pane-down"
-              data-mobile-visibility="landscape"
-              aria-label="Pane down"
-            >
-              ↓
-            </button>
-            <button
-              type="button"
-              class="mobile-key mobile-key--tmux"
-              data-tmux-action="pane-right"
-              data-mobile-visibility="landscape"
-              aria-label="Pane right"
-            >
-              →
-            </button>
-            <button
-              type="button"
-              class="mobile-key mobile-key--tmux"
-              data-tmux-action="window-list"
-              data-mobile-visibility="landscape"
-              aria-label="List tmux windows"
-            >
-              Wins
-            </button>
-            <button
-              type="button"
-              class="mobile-key mobile-key--tmux"
-              data-tmux-action="window-last"
-              data-mobile-visibility="landscape"
-              aria-label="Last tmux window"
-            >
-              Last
-            </button>
-            <button type="button" class="mobile-key mobile-key--navigation" data-action="home">Home</button>
-            <button type="button" class="mobile-key mobile-key--navigation" data-action="end">End</button>
-            <button type="button" class="mobile-key mobile-key--navigation" data-action="page-up">PgU</button>
-            <button type="button" class="mobile-key mobile-key--navigation" data-action="page-down">PgD</button>
-            <button id="mobile-system-button" type="button" class="mobile-key mobile-key--system" data-native-fallback="true">
-              Sys
-            </button>
+        <div id="mobile-more-tray" hidden role="dialog" aria-label="More keys">
+          <div class="mk-group" role="group" aria-label="Navigation">
+            <button type="button" class="mk" data-action="home">Home</button>
+            <button type="button" class="mk" data-action="end">End</button>
+            <button type="button" class="mk" data-action="page-up">PgUp</button>
+            <button type="button" class="mk" data-action="page-down">PgDn</button>
           </div>
-          <div id="mobile-layer-rail" role="tablist" aria-label="Keyboard layers">
-            <button id="mobile-layer-alpha" type="button" class="mobile-layer-tab" data-layer-toggle="alpha" role="tab" aria-selected="true">
-              abc
-            </button>
-            <button id="mobile-layer-symbols" type="button" class="mobile-layer-tab" data-layer-toggle="symbols" role="tab" aria-selected="false">
-              123
-            </button>
-            <button id="mobile-layer-tmux" type="button" class="mobile-layer-tab" data-layer-toggle="tmux" role="tab" aria-selected="false">
-              tmux
-            </button>
-          </div>
-          <div id="mobile-deck">
-            <section id="mobile-layer-panel-alpha" class="mobile-layer-panel" data-layer-panel="alpha"></section>
-            <section id="mobile-layer-panel-symbols" class="mobile-layer-panel" data-layer-panel="symbols" hidden></section>
-            <section id="mobile-layer-panel-tmux" class="mobile-layer-panel" data-layer-panel="tmux" hidden></section>
+          <div class="mk-group" role="group" aria-label="View">
+            <button type="button" class="mk" id="mobile-fullscreen-toggle" aria-pressed="false">Full</button>
+            <button type="button" class="mk" id="mobile-keyboard-toggle" aria-pressed="false" aria-label="Toggle system keyboard">Keyboard</button>
           </div>
         </div>
-        <label class="sr-only" for="mobile-input">System keyboard fallback input</label>
-        <p id="mobile-native-input-hint" class="sr-only">
-          Use the native keyboard fallback for paste, IME, or system-assisted entry.
-        </p>
+        <label class="sr-only" for="mobile-input">Terminal text input</label>
         <textarea
           id="mobile-input"
           class="mobile-native-input"
@@ -199,8 +83,7 @@
           autocapitalize="none"
           spellcheck="false"
           enterkeyhint="enter"
-          aria-describedby="mobile-native-input-hint mobile-fallback-message"
-          aria-label="System keyboard fallback input"
+          aria-label="Terminal text input"
         ></textarea>
       </section>
     </main>
