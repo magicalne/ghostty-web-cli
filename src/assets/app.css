@@ -384,15 +384,16 @@ textarea {
 
 #mobile-key-bar {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: stretch;
   gap: 0.35rem;
 }
 
 .mk {
-  flex: 0 0 auto;
+  flex: 1 1 4rem;
+  min-width: 0;
   min-height: 2.75rem;
-  min-width: 2.75rem;
-  padding: 0 0.6rem;
+  padding: 0 0.4rem;
   border: 1px solid var(--border-strong);
   border-radius: 0.5rem;
   background: var(--key-background);
@@ -419,10 +420,6 @@ textarea {
   outline-offset: 1px;
 }
 
-.mk--modifier {
-  min-width: 3rem;
-}
-
 .mk--modifier[data-mode='armed'] {
   border-color: var(--accent);
   color: var(--accent-strong);
@@ -434,25 +431,10 @@ textarea {
   color: #eff6ff;
 }
 
-.mk-sep {
-  flex: 0 0 1px;
-  align-self: stretch;
-  margin: 0.25rem 0.15rem;
-  background: var(--border-color);
-}
-
+/* Arrow keys join the bar's flex wrap as individual items (kept as a group
+   for accessibility, flattened for layout). */
 .mk-arrows {
-  display: flex;
-  gap: 0.3rem;
-}
-
-.mk-arrows .mk {
-  min-width: 2.4rem;
-  padding: 0 0.35rem;
-}
-
-.mk--more {
-  margin-left: auto;
+  display: contents;
 }
 
 #mobile-more-toggle[aria-expanded='true'] {
