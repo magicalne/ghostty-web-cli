@@ -10,11 +10,13 @@ import {
   updateTabLabel,
   updateTabSessionId,
   applyTextModifiers,
+  clientToCell,
   consumeModifierState,
   createMobileKeyboardState,
   deriveMobileMode,
   deriveOrientation,
   deriveViewportState,
+  encodeSgrMouse,
   encodeTmuxAction,
   formatTmuxPrefixPreset,
   isPhoneSizedTouchDevice,
@@ -384,5 +386,53 @@ describe('tabs document operations', () => {
     const updated = updateTabSessionId(updatedDoc, secondId, 'new-id');
     expect(updated.activeTabId).toBe('id-1');
     expect(updated.tabs[1].id).toBe('new-id');
+  });
+});
+
+describe('clientToCell', () => {
+  test('converts client coordinates to 1-based cell position', () => {
+    const result = clientToCell(50, 30, 0, 0, 10, 20, 80, 24);
+    expect(result.col).toBe(6);  // floor(50/10) + 1
+    expect(result.row).toBe(2);  // floor(30/20) + 1
+  });
+
+  test('clamps to minimum col/row of 1', () => {
+    const result = clientToCell(-5, -10, 0, 0, 10, 20, 80, 24);
+    expect(result.col).toBe(1);
+    expect(result.row).toBe(1);
+  });
+
+  test('clamps to maximum cols/rows', () => {
+    const result = clientToCell(9999, 9999, 0, 0, 10, 20, 80, 24);
+    expect(result.col).toBe(80);
+    expect(result.row).toBe(24);
+  });
+
+  test('accounts for rect offset', () => {
+    const result = clientToCell(110, 50, 10, 10, 10, 20, 80, 24);
+    expect(result.col).toBe(11);  // floor((110-10)/10) + 1
+    expect(result.row).toBe(3);   // floor((50-10)/20) + 1
+  });
+});
+
+describe('encodeSgrMouse', () => {
+  test('encodes left-button press', () => {
+    expect(encodeSgrMouse(0, 5, 10, false)).toBe('\x1b[<0;5;10M');
+  });
+
+  test('encodes left-button release', () => {
+    expect(encodeSgrMouse(0, 5, 10, true)).toBe('\x1b[<0;5;10m');
+  });
+
+  test('encodes motion (button + 32)', () => {
+    expect(encodeSgrMouse(32, 40, 12, false)).toBe('\x1b[<32;40;12M');
+  });
+
+  test('encodes scroll up (button 64)', () => {
+    expect(encodeSgrMouse(64, 1, 1, false)).toBe('\x1b[<64;1;1M');
+  });
+
+  test('encodes scroll down (button 65)', () => {
+    expect(encodeSgrMouse(65, 1, 1, false)).toBe('\x1b[<65;1;1M');
   });
 });

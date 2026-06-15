@@ -717,6 +717,336 @@ export function computeOverflowState(
   };
 }
 
+/**
+ * Convert client coordinates to 1-based terminal cell position, clamped to bounds.
+ */
+export function clientToCell(
+  cx: number,
+  cy: number,
+  rectLeft: number,
+  rectTop: number,
+  charWidth: number,
+  charHeight: number,
+  cols: number,
+  rows: number,
+): { col: number; row: number } {
+  return {
+    col: Math.max(1, Math.min(cols, Math.floor((cx - rectLeft) / charWidth) + 1)),
+    row: Math.max(1, Math.min(rows, Math.floor((cy - rectTop) / charHeight) + 1)),
+  };
+}
+
+/** SGR-extended (mode 1006) mouse sequence: press/event ends with M, release with m. */
+export function encodeSgrMouse(button: number, col: number, row: number, release: boolean): string {
+  return `\x1b[<${button};${col};${row}${release ? 'm' : 'M'}`;
+}
+
+class TouchGestureHandler {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly terminal: Terminal;
+  private readonly abortController = new AbortController();
+
+  private gestureActive = false;
+  private mouseTracking = false;
+  private anchorX = 0;
+  private anchorY = 0;
+  private lastX = 0;
+  private lastY = 0;
+  private moved = false;
+  private inSelectionMode = false;
+  private scrollAccumulator = 0;
+  private longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  private copyButton: HTMLButtonElement | null = null;
+
+  constructor(canvas: HTMLCanvasElement, terminal: Terminal) {
+    this.canvas = canvas;
+    this.terminal = terminal;
+
+    const signal = this.abortController.signal;
+    canvas.addEventListener('touchstart', (e) => this.onTouchStart(e), { passive: false, signal });
+    canvas.addEventListener('touchmove', (e) => this.onTouchMove(e), { passive: false, signal });
+    canvas.addEventListener('touchend', (e) => this.onTouchEnd(e), { passive: false, signal });
+    canvas.addEventListener('touchcancel', (e) => this.onTouchCancel(e), { passive: false, signal });
+  }
+
+  private get charSize(): { width: number; height: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return { width: rect.width / this.terminal.cols, height: rect.height / this.terminal.rows };
+  }
+
+  dispose(): void {
+    this.abortController.abort();
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+    if (this.copyButton !== null) {
+      this.copyButton.remove();
+      this.copyButton = null;
+    }
+  }
+
+  private onTouchStart(e: TouchEvent): void {
+    this.hideCopyButton();
+    if (e.touches.length !== 1) return;
+    e.preventDefault();
+
+    const touch = e.touches[0]!;
+    this.anchorX = touch.clientX;
+    this.anchorY = touch.clientY;
+    this.lastX = touch.clientX;
+    this.lastY = touch.clientY;
+    this.moved = false;
+    this.scrollAccumulator = 0;
+    this.gestureActive = true;
+    this.mouseTracking = this.terminal.hasMouseTracking();
+    this.inSelectionMode = false;
+
+    this.longPressTimer = setTimeout(() => {
+      this.longPressTimer = null;
+      if (!this.gestureActive || this.moved) return;
+      this.onLongPress();
+    }, 500);
+  }
+
+  private onTouchMove(e: TouchEvent): void {
+    if (!this.gestureActive || e.touches.length !== 1) return;
+    e.preventDefault();
+
+    const touch = e.touches[0]!;
+    const dx = touch.clientX - this.anchorX;
+    const dy = touch.clientY - this.anchorY;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (!this.moved && dist < 10) return;
+
+    if (!this.moved) {
+      this.moved = true;
+      if (this.longPressTimer !== null) {
+        clearTimeout(this.longPressTimer);
+        this.longPressTimer = null;
+      }
+    }
+
+    if (this.mouseTracking) {
+      this.emitScrollWheel(touch.clientX, touch.clientY);
+    } else if (this.inSelectionMode) {
+      this.synthesizeMouseEvent('mousemove', touch.clientX, touch.clientY);
+    } else {
+      this.handleScroll(touch.clientX, touch.clientY);
+    }
+
+    this.lastX = touch.clientX;
+    this.lastY = touch.clientY;
+  }
+
+  private onTouchEnd(e: TouchEvent): void {
+    if (!this.gestureActive) return;
+    e.preventDefault();
+
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+
+    if (this.mouseTracking) {
+      if (!this.moved) {
+        this.emitMousePress(this.anchorX, this.anchorY);
+        this.emitMouseRelease(this.anchorX, this.anchorY);
+      }
+    } else if (this.inSelectionMode) {
+      this.synthesizeSelectionEnd(this.lastX, this.lastY);
+    } else if (!this.moved) {
+      if (this.terminal.hasSelection()) {
+        this.showCopyButton();
+      } else {
+        this.synthesizeMouseEvent('mousedown', this.anchorX, this.anchorY);
+        this.synthesizeMouseEvent('mouseup', this.anchorX, this.anchorY);
+        this.synthesizeMouseEvent('click', this.anchorX, this.anchorY);
+      }
+    }
+
+    this.terminal.focus();
+
+    this.gestureActive = false;
+    this.inSelectionMode = false;
+  }
+
+  private onTouchCancel(_e: TouchEvent): void {
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+    this.gestureActive = false;
+    this.inSelectionMode = false;
+  }
+
+  private onLongPress(): void {
+    if (this.mouseTracking) {
+      this.emitMousePress(this.anchorX, this.anchorY);
+    } else {
+      this.inSelectionMode = true;
+      this.synthesizeMouseEvent('mousedown', this.anchorX, this.anchorY);
+    }
+  }
+
+  private emitMousePress(cx: number, cy: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const { col, row } = clientToCell(cx, cy, rect.left, rect.top, this.charSize.width, this.charSize.height, this.terminal.cols, this.terminal.rows);
+    this.terminal.input(encodeSgrMouse(0, col, row, false), true);
+  }
+
+  private emitMouseRelease(cx: number, cy: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const { col, row } = clientToCell(cx, cy, rect.left, rect.top, this.charSize.width, this.charSize.height, this.terminal.cols, this.terminal.rows);
+    this.terminal.input(encodeSgrMouse(0, col, row, true), true);
+  }
+
+  private emitScrollWheel(cx: number, cy: number): void {
+    this.scrollAccumulator += (this.lastY - cy) / this.charSize.height;
+    const lines = Math.trunc(this.scrollAccumulator);
+    if (lines === 0) return;
+    this.scrollAccumulator -= lines;
+    const rect = this.canvas.getBoundingClientRect();
+    const { col, row } = clientToCell(cx, cy, rect.left, rect.top, this.charSize.width, this.charSize.height, this.terminal.cols, this.terminal.rows);
+    for (let i = 0; i < Math.abs(lines); i++) {
+      const button = lines > 0 ? 64 : 65;
+      this.terminal.input(encodeSgrMouse(button, col, row, false), true);
+    }
+  }
+
+  // --- Scroll (no mouse tracking) ---
+
+  private handleScroll(cx: number, cy: number): void {
+    this.scrollAccumulator += (this.lastY - cy) / this.charSize.height;
+    const lines = Math.trunc(this.scrollAccumulator);
+    if (lines !== 0) {
+      this.scrollAccumulator -= lines;
+      this.terminal.scrollLines(lines);
+    }
+  }
+
+  // --- Selection (no mouse tracking) ---
+
+  private copySelection(): void {
+    const text = this.terminal.getSelection();
+    if (text.length === 0) return;
+
+    const clipboard = navigator.clipboard;
+    if (clipboard !== undefined && typeof clipboard.writeText === 'function') {
+      void clipboard.writeText(text).catch(() => {
+        this.copySelectionFallback(text);
+      });
+      return;
+    }
+    // Non-secure context (e.g. phone accessing the LAN IP) — navigator.clipboard
+    // is unavailable, so fall back to a hidden textarea + execCommand.
+    this.copySelectionFallback(text);
+  }
+
+  private copySelectionFallback(text: string): void {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.append(textarea);
+    textarea.select();
+    try {
+      document.execCommand('copy');
+    } catch {
+      // Best-effort; environments without clipboard support simply won't copy.
+    }
+    textarea.remove();
+  }
+
+  private ensureCopyButton(): HTMLButtonElement {
+    if (this.copyButton !== null) {
+      return this.copyButton;
+    }
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'terminal-copy-button';
+    button.textContent = 'Copy';
+    button.hidden = true;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      this.copySelection();
+      this.terminal.clearSelection();
+      this.hideCopyButton();
+    });
+    document.body.append(button);
+    this.copyButton = button;
+    return button;
+  }
+
+  private showCopyButton(): void {
+    const button = this.ensureCopyButton();
+    // Place off-screen while measuring so the first frame never flashes at (0,0).
+    button.style.left = '-9999px';
+    button.hidden = false;
+
+    const margin = 10;
+    const width = button.offsetWidth;
+    const height = button.offsetHeight;
+    let left = this.lastX - width / 2;
+    let top = this.lastY - height - margin;
+
+    const maxLeft = window.innerWidth - width - margin;
+    left = left < margin ? margin : left > maxLeft ? maxLeft : left;
+    if (top < margin) {
+      top = this.lastY + margin;
+    }
+
+    button.style.left = `${Math.round(left)}px`;
+    button.style.top = `${Math.round(top)}px`;
+  }
+
+  private hideCopyButton(): void {
+    if (this.copyButton !== null) {
+      this.copyButton.hidden = true;
+    }
+  }
+
+
+  private synthesizeMouseEvent(type: string, cx: number, cy: number): void {
+    this.canvas.dispatchEvent(new MouseEvent(type, {
+      clientX: cx,
+      clientY: cy,
+      bubbles: true,
+      cancelable: true,
+    }));
+  }
+
+  /**
+   * Finalize the selection with a synthesized mouseup, but suppress ghostty-web's
+   * built-in copy-on-select so the Copy button is the single explicit copy action.
+   */
+  private synthesizeSelectionEnd(cx: number, cy: number): void {
+    const clipboard = navigator.clipboard;
+    const hasClipboardApi = clipboard !== undefined && typeof clipboard.writeText === 'function';
+    const realWriteText = hasClipboardApi ? clipboard!.writeText.bind(clipboard!) : null;
+    const realExecCommand = document.execCommand.bind(document);
+
+    if (hasClipboardApi) {
+      clipboard!.writeText = () => Promise.resolve();
+    }
+    document.execCommand = (command: string, showUI?: boolean, value?: string): boolean =>
+      command === 'copy' ? false : realExecCommand(command, showUI, value);
+
+    try {
+      this.synthesizeMouseEvent('mouseup', cx, cy);
+    } finally {
+      if (hasClipboardApi && realWriteText !== null) {
+        clipboard!.writeText = realWriteText;
+      }
+      document.execCommand = realExecCommand;
+    }
+  }
+}
+
 class BrowserTabSession {
   readonly terminal: Terminal;
   readonly fitAddon: FitAddon;
@@ -729,6 +1059,7 @@ class BrowserTabSession {
   private readonly onTitleChange: (id: string, title: string) => void;
   private readonly terminalDataDispose: { dispose(): void };
   private readonly terminalResizeDispose: { dispose(): void };
+  private readonly touchHandler: TouchGestureHandler;
 
   constructor(options: {
     ghostty: Ghostty;
@@ -767,6 +1098,18 @@ class BrowserTabSession {
     this.fitAddon.fit();
     this.fitAddon.observeResize();
 
+    this.terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+      if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.metaKey) {
+        return false;
+      }
+      const encoded = encodeCtrlKey(event);
+      if (encoded === null) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      this.sendSocketData(encoded);
+      return true;
+    });
+
     this.terminal.onTitleChange((title: string) => {
       if (title.length > 0) {
         this.onTitleChange(this.id, title);
@@ -780,6 +1123,9 @@ class BrowserTabSession {
     this.terminalResizeDispose = this.terminal.onResize(({ cols, rows }) => {
       this.sendResize(cols, rows);
     });
+
+    const canvas = this.pane.querySelector('canvas');
+    this.touchHandler = new TouchGestureHandler(canvas!, this.terminal);
   }
 
   get id(): string {
@@ -839,6 +1185,7 @@ class BrowserTabSession {
       this.reconnectTimer = null;
     }
 
+    this.touchHandler.dispose();
     this.terminalDataDispose.dispose();
     this.terminalResizeDispose.dispose();
     this.socket?.close();
@@ -2222,6 +2569,13 @@ function encodeCtrlCharacter(character: string): string | null {
     default:
       return null;
   }
+}
+
+function encodeCtrlKey(event: KeyboardEvent): string | null {
+  if (!event.ctrlKey || event.altKey || event.metaKey) return null;
+  const key = event.key;
+  if (key.length !== 1) return null;
+  return encodeCtrlCharacter(key);
 }
 
 function hasTransmissionModifiers(state: ModifierState): boolean {

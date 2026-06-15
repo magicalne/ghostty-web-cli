@@ -228,6 +228,27 @@ textarea {
 
 .terminal-pane canvas {
   display: block;
+  touch-action: none;
+}
+
+.terminal-copy-button {
+  position: fixed;
+  z-index: 50;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  background: var(--panel-background-strong);
+  color: var(--text-color);
+  font: inherit;
+  font-size: 0.95rem;
+  box-shadow: var(--shadow-strong);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.terminal-copy-button:active {
+  background: var(--key-background-active);
 }
 
 #tab-drawer-backdrop {
