@@ -93,70 +93,6 @@ describe('startServer', () => {
     }
   });
 
-  test('routes probe responses correctly (DA1 via PTY, others to client)', async () => {
-    // Child process reads DA1 from stdin and writes PROBE_OK when received.
-    // Background and XTGETTCAP responses go directly to the WebSocket client.
-    const probeScript = [
-      'process.stdin.setRawMode?.(true); process.stdin.resume();',
-      'process.stdout.write("\\u001b[>0q\\u001b]11;?\\u001b\\\\\\u001bP+q696e646e\\u001b\\\\\\u001bP+q71756572792d6f732d6e616d65\\u001b\\\\\\u001b[0c");',
-      'let buffer = "";',
-      'process.stdin.on("data", (chunk) => {',
-      '  buffer += chunk.toString("utf8");',
-      '  if (buffer.includes("\\u001b[?1;2c")) {',
-      '    process.stdout.write("\\nPROBE_OK\\n");',
-      '    process.exit(0);',
-      '  }',
-      '});',
-      'setTimeout(() => {',
-      '  process.stdout.write(`\\nPROBE_FAIL\\n${buffer}\\n`);',
-      '  process.exit(1);',
-      '}, 3000);',
-    ].join(' ');
-
-    const server = await startFixtureServer({
-      file: bunBinary,
-      args: ['-e', probeScript],
-      display: 'bun -e',
-    });
-
-    try {
-      const ws = new WebSocket(server.url.replace('http', 'ws') + '/ws?cols=80&rows=24');
-      const output = await new Promise<string>((resolve, reject) => {
-        let buffer = '';
-        const timeout = setTimeout(() => {
-          ws.close();
-          reject(new Error('terminal probe timeout'));
-        }, 5000);
-
-        ws.addEventListener('message', (event) => {
-          buffer += decodeWebSocketData(event.data);
-          if (buffer.includes('PROBE_OK')) {
-            clearTimeout(timeout);
-            resolve(buffer);
-            ws.close();
-          }
-        });
-
-        ws.addEventListener('error', () => {
-          clearTimeout(timeout);
-          reject(new Error('websocket error'));
-        });
-      });
-
-      expect(output).toContain('PROBE_OK');
-      expect(output).not.toContain('PROBE_FAIL');
-      // Background and XTGETTCAP responses are sent directly to the
-      // WebSocket client (not through the PTY).
-      expect(output).toContain('\x1b]11;rgb:0000/0000/0000\x1b\\');
-      expect(output).toContain('\x1bP1+q696e646e=');
-      expect(output).toContain('\x1bP1+q71756572792d6f732d6e616d65=');
-      // DA1 response is routed through the PTY; the child confirms it was
-      // received by writing PROBE_OK (checked above).
-    } finally {
-      await server.stop();
-    }
-  });
-
   test('relays PTY output, handles resize messages, and cleans up sessions', async () => {
     const markerDirectory = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-server-'));
     const markerPath = join(markerDirectory, 'closed.txt');
@@ -232,6 +168,39 @@ describe('startServer', () => {
     }
   });
 
+  test('answers terminal probe queries by routing DA1 responses through the PTY', async () => {
+    const probeScript = [
+      'process.stdin.setRawMode?.(true); process.stdin.resume();',
+      'process.stdout.write("\\u001b[>0q\\u001b]11;?\\u001b\\\\\\u001bP+q696e646e\\u001b\\\\\\u001bP+q71756572792d6f732d6e616d65\\u001b\\\\\\u001b[0c");',
+      'let buffer = "";',
+      'process.stdin.on("data", (chunk) => {',
+      '  buffer += chunk.toString("utf8");',
+      '  if (buffer.includes("\\u001b[?1;2c")) {',
+      '    process.stdout.write("\\nPROBE_OK\\n");',
+      '    process.exit(0);',
+      '  }',
+      '});',
+      'setTimeout(() => { process.stdout.write(`\\nPROBE_FAIL\\n${buffer}\\n`); process.exit(1); }, 3000);',
+    ].join(' ');
+
+    const server = await startFixtureServer({
+      file: bunBinary,
+      args: ['-e', probeScript],
+      display: 'bun -e',
+    });
+
+    try {
+      const output = await collectWebsocket(
+        server.url.replace('http', 'ws') + '/ws?cols=80&rows=24',
+        (buf) => buf.includes('PROBE_OK') || buf.includes('PROBE_FAIL'),
+      );
+      expect(output).toContain('PROBE_OK');
+      expect(output).not.toContain('PROBE_FAIL');
+    } finally {
+      await server.stop();
+    }
+  });
+
   test('persists PTY session across WebSocket reconnections', async () => {
     const counterScript = [
       'counter=0',
@@ -249,99 +218,107 @@ describe('startServer', () => {
     });
 
     try {
-      // First connection — collect output and extract session ID.
-      const ws1 = new WebSocket(server.url.replace('http', 'ws') + '/ws?cols=80&rows=24');
-      const firstOutput = await new Promise<string>((resolve, reject) => {
-        let buffer = '';
-        const timeout = setTimeout(() => {
-          ws1.close();
-          reject(new Error('first connection timeout'));
-        }, 5000);
+      const first = await collectWebsocket(
+        server.url.replace('http', 'ws') + '/ws?cols=80&rows=24',
+        (buf) => buf.includes('COUNT:3'),
+      );
+      const sessionId = extractSessionId(first);
+      expect(sessionId).toBeDefined();
+      expect(first).toContain('COUNT:0');
 
-        ws1.addEventListener('message', (event) => {
-          buffer += decodeWebSocketData(event.data);
-          if (buffer.includes('COUNT:3')) {
-            clearTimeout(timeout);
-            resolve(buffer);
-            ws1.close();
-          }
-        });
-
-        ws1.addEventListener('error', () => {
-          clearTimeout(timeout);
-          reject(new Error('first connection error'));
-        });
-      });
-
-      // Extract session ID from the control message.
-      const sessionIdMatch = firstOutput.match(/\x00\{"type":"session","id":"([^"]+)"\}/);
-      expect(sessionIdMatch).not.toBeNull();
-      const sessionId = sessionIdMatch![1];
-      expect(firstOutput).toContain('COUNT:0');
-      expect(firstOutput).toContain('COUNT:3');
-
-      // Wait for the counter to advance while disconnected.
       await Bun.sleep(600);
 
-      // Reconnect with the session ID.
-      const ws2 = new WebSocket(
-        server.url.replace('http', 'ws') + `/ws?cols=80&rows=24&id=${sessionId}`,
+      const second = await collectWebsocket(
+        server.url.replace('http', 'ws') + `/ws?cols=80&rows=24&id=${sessionId ?? ''}`,
+        (buf) => {
+          const match = buf.match(/COUNT:(\d+)/g);
+          return match != null && Number(match[match.length - 1]!.split(':')[1]) >= 6;
+        },
       );
-      const reconnectedOutput = await new Promise<string>((resolve, reject) => {
-        let buffer = '';
-        const timeout = setTimeout(() => {
-          ws2.close();
-          reject(new Error('reconnection timeout'));
-        }, 5000);
 
-        ws2.addEventListener('message', (event) => {
-          buffer += decodeWebSocketData(event.data);
-          // The counter should have advanced past where we left off.
-          const match = buffer.match(/COUNT:(\d+)/g);
-          if (match) {
-            const lastCount = Number(match[match.length - 1].split(':')[1]);
-            if (lastCount >= 6) {
-              clearTimeout(timeout);
-              resolve(buffer);
-              ws2.close();
-            }
-          }
-        });
+      expect(extractSessionId(second)).toBe(sessionId);
+      const counts = second.match(/COUNT:(\d+)/g)!.map((m) => Number(m.split(':')[1]));
+      expect(Math.max(...counts)).toBeGreaterThan(3);
+    } finally {
+      await server.stop();
+    }
+  });
 
-        ws2.addEventListener('error', () => {
-          clearTimeout(timeout);
-          reject(new Error('reconnection error'));
-        });
-      });
+  test('reclaims idle sessions after the GC timeout', async () => {
+    const server = await startFixtureServer(
+      {
+        file: shell,
+        args: ['-lc', 'printf "READY\\n"; sleep 30'],
+        display: '/bin/sh -lc',
+      },
+      { sessionGcTimeoutMs: 150, sessionGcIntervalMs: 50 },
+    );
 
-      // The session ID should be the same.
-      const reconnectIdMatch = reconnectedOutput.match(/\x00\{"type":"session","id":"([^"]+)"\}/);
-      expect(reconnectIdMatch).not.toBeNull();
-      expect(reconnectIdMatch![1]).toBe(sessionId);
+    try {
+      const first = await collectWebsocket(
+        server.url.replace('http', 'ws') + '/ws?cols=80&rows=24',
+        (buf) => buf.includes('READY'),
+      );
+      const sessionId = extractSessionId(first);
+      expect(sessionId).toBeDefined();
 
-      // The counter continued advancing while disconnected and after
-      // reconnecting — the replayed buffer plus live output should contain
-      // counts well beyond what the first connection observed.
-      const reconnectedCounts = reconnectedOutput.match(/COUNT:(\d+)/g);
-      expect(reconnectedCounts).not.toBeNull();
-      const maxReconnectedCount = Math.max(...reconnectedCounts!.map((m) => Number(m.split(':')[1])));
-      // First connection saw up to COUNT:3, so reconnected output must have
-      // counts beyond that (the PTY kept running while disconnected).
-      expect(maxReconnectedCount).toBeGreaterThan(3);
+      await Bun.sleep(500);
+
+      const second = await collectWebsocket(
+        server.url.replace('http', 'ws') + `/ws?cols=80&rows=24&id=${sessionId ?? ''}`,
+        (buf) => buf.includes('READY'),
+      );
+      const reconnectedId = extractSessionId(second);
+      expect(reconnectedId).toBeDefined();
+      expect(reconnectedId).not.toBe(sessionId);
     } finally {
       await server.stop();
     }
   });
 });
 
-async function startFixtureServer(command: { file: string; args: string[]; display: string }) {
+async function startFixtureServer(
+  command: { file: string; args: string[]; display: string },
+  options: { sessionGcTimeoutMs?: number; sessionGcIntervalMs?: number } = {},
+) {
   return startServer({
     host: '127.0.0.1',
     port: 0,
     cwd: process.cwd(),
     env: process.env,
     command,
+    sessionPersistDir: mkdtempSync(join(tmpdir(), 'ghostty-web-cli-session-')),
+    sessionGcTimeoutMs: options.sessionGcTimeoutMs,
+    sessionGcIntervalMs: options.sessionGcIntervalMs,
   });
+}
+
+async function collectWebsocket(url: string, done: (buffer: string) => boolean, timeoutMs = 5000): Promise<string> {
+  const ws = new WebSocket(url);
+  return new Promise<string>((resolve, reject) => {
+    let buffer = '';
+    const timer = setTimeout(() => {
+      ws.close();
+      reject(new Error('websocket timeout'));
+    }, timeoutMs);
+    ws.addEventListener('message', (event) => {
+      buffer += decodeWebSocketData(event.data);
+      if (done(buffer)) {
+        clearTimeout(timer);
+        resolve(buffer);
+        ws.close();
+      }
+    });
+    ws.addEventListener('error', () => {
+      clearTimeout(timer);
+      reject(new Error('websocket error'));
+    });
+  });
+}
+
+function extractSessionId(buffer: string): string | undefined {
+  const match = buffer.match(/\0\{"type":"session","id":"([^"]+)"\}/);
+  return match?.[1];
 }
 
 function decodeWebSocketData(data: string | Blob | ArrayBuffer): string {

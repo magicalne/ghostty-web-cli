@@ -5,13 +5,14 @@ import {
   resolveGhosttyBundlePath,
   resolveGhosttyWasmPath,
 } from './runtime.ts';
-import { createSession, normalizeTerminalSize, type SessionCommand, type TerminalSession } from './session.ts';
+import { normalizeTerminalSize, type SessionCommand } from './session.ts';
+import { SessionRegistry, type SessionRecord } from './registry.ts';
 
 interface SocketData {
   cols: number;
   rows: number;
-  session?: TerminalSession;
-  cleanup?: () => void;
+  sessionRequestId?: string;
+  record?: SessionRecord<SocketData>;
 }
 
 interface AssetCache {
@@ -34,6 +35,9 @@ export interface StartServerOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   command: SessionCommand;
+  sessionPersistDir?: string;
+  sessionGcTimeoutMs?: number;
+  sessionGcIntervalMs?: number;
 }
 
 export interface RunningServer {
@@ -60,7 +64,16 @@ const XTVERSION_PATTERN = /\u001b\[>[0-9;]*q/g;
 
 export async function startServer(options: StartServerOptions): Promise<RunningServer> {
   const assets = await loadAssetCache();
-  const sockets = new Set<Bun.ServerWebSocket<SocketData>>();
+
+  const registry = new SessionRegistry<SocketData>({
+    command: options.command,
+    cwd: options.cwd,
+    env: options.env,
+    persistDir: options.sessionPersistDir,
+    gcTimeoutMs: options.sessionGcTimeoutMs,
+    gcIntervalMs: options.sessionGcIntervalMs,
+  });
+  await registry.initialize();
 
   const server = Bun.serve<SocketData>({
     hostname: options.host,
@@ -78,6 +91,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
           data: {
             cols: size.cols,
             rows: size.rows,
+            sessionRequestId: url.searchParams.get('id') ?? undefined,
           },
         });
 
@@ -94,70 +108,48 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     websocket: {
       data: {} as SocketData,
       open(ws) {
-        sockets.add(ws);
+        const requestedId = ws.data.sessionRequestId;
+        const existing = requestedId != null ? registry.attach(requestedId, ws) : null;
 
-        try {
-          const session = createSession({
-            command: options.command,
-            cwd: options.cwd,
-            env: options.env,
-            cols: ws.data.cols,
-            rows: ws.data.rows,
-          });
-          const probeResponder = new TerminalProbeResponder();
+        let record: SessionRecord<SocketData>;
+        if (existing != null) {
+          record = existing.record;
+        } else {
+          try {
+            record = registry.register(ws.data.cols, ws.data.rows);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            ws.sendText(`\r\n\u001b[31mFailed to start terminal session: ${message}\u001b[0m\r\n`);
+            ws.close(1011, 'Failed to start session');
+            return;
+          }
+          registry.attach(record.id, ws);
+          wireSessionForwarding(record);
+        }
 
-          const dataSubscription = session.onData((data) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.sendText(data);
-            }
-
-            for (const response of probeResponder.consume(data)) {
-              session.write(response);
-            }
-          });
-
-          const exitSubscription = session.onExit((event) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.sendText(formatExitNotice(event.exitCode, event.signal));
-            }
-
-            if (ws.readyState < WebSocket.CLOSING) {
-              ws.close(1000, 'Session ended');
-            }
-          });
-
-          ws.data.session = session;
-          ws.data.cleanup = () => {
-            dataSubscription.dispose();
-            exitSubscription.dispose();
-            session.dispose();
-            ws.data.session = undefined;
-            ws.data.cleanup = undefined;
-          };
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          ws.sendText(`\r\n\u001b[31mFailed to start terminal session: ${message}\u001b[0m\r\n`);
-          ws.close(1011, 'Failed to start session');
+        ws.data.record = record;
+        ws.sendText(`\0${JSON.stringify({ type: 'session', id: record.id })}`);
+        if (existing != null && existing.replay.length > 0) {
+          ws.sendText(existing.replay);
         }
       },
       message(ws, message) {
-        const session = ws.data.session;
-        if (!session) {
+        const record = ws.data.record;
+        if (record == null || record.disposed) {
           return;
         }
 
         const text = decodeMessage(message);
         const resize = parseResizeMessage(text);
         if (resize) {
-          session.resize(resize.cols, resize.rows);
+          record.session.resize(resize.cols, resize.rows);
           return;
         }
 
-        session.write(text);
+        record.session.write(text);
       },
       close(ws) {
-        sockets.delete(ws);
-        cleanupSocket(ws);
+        registry.detach(ws);
       },
     },
   });
@@ -170,18 +162,37 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     port,
     url: createDisplayUrl(boundHost, port),
     async stop() {
-      for (const socket of sockets) {
-        cleanupSocket(socket);
-      }
-
-      sockets.clear();
+      registry.shutdown();
       await server.stop(true);
     },
   };
 }
 
-function cleanupSocket(ws: Bun.ServerWebSocket<SocketData>): void {
-  ws.data.cleanup?.();
+function wireSessionForwarding(record: SessionRecord<SocketData>): void {
+  const probeResponder = new TerminalProbeResponder();
+
+  record.session.onData((data) => {
+    for (const socket of record.attachedSockets) {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.sendText(data);
+      }
+    }
+
+    for (const response of probeResponder.consume(data)) {
+      record.session.write(response);
+    }
+  });
+
+  record.session.onExit((event) => {
+    for (const socket of record.attachedSockets) {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.sendText(formatExitNotice(event.exitCode, event.signal));
+      }
+      if (socket.readyState < WebSocket.CLOSING) {
+        socket.close(1000, 'Session ended');
+      }
+    }
+  });
 }
 
 function serveAsset(pathname: string, assets: AssetCache): Response {

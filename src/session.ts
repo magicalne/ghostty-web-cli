@@ -54,12 +54,19 @@ export interface Disposable {
   dispose(): void;
 }
 
+export interface TerminalSessionMetadata {
+  readonly pid: number;
+  readonly fd: number;
+  readonly pty: string;
+}
+
 export interface TerminalSession {
   onData(listener: (data: string) => void): Disposable;
   onExit(listener: (event: SessionExit) => void): Disposable;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   dispose(): void;
+  readonly metadata: TerminalSessionMetadata;
 }
 
 export interface CreateSessionOptions {
@@ -107,6 +114,10 @@ class PtyTerminalSession implements TerminalSession {
 
     this.reader = Bun.file(this.handle.fd).stream().getReader();
     void this.pumpOutput();
+  }
+
+  get metadata(): TerminalSessionMetadata {
+    return this.handle;
   }
 
   onData(listener: (data: string) => void): Disposable {
