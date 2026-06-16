@@ -1299,6 +1299,10 @@ class MobileInputController {
   private morePageActive = false;
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly keyboardToggle: HTMLButtonElement;
+  private readonly pasteButton: HTMLButtonElement;
+  private readonly pasteSheet: HTMLElement;
+  private readonly pasteField: HTMLTextAreaElement;
+  private readonly pasteClose: HTMLButtonElement;
   private readonly modifierButtons: Record<ModifierName, HTMLButtonElement>;
   private readonly input: HTMLTextAreaElement;
   private readonly abortController = new AbortController();
@@ -1329,6 +1333,10 @@ class MobileInputController {
     this.morePage = requireElement('mobile-key-page-more');
     this.fullscreenButton = requireButtonElement(document, '#mobile-fullscreen-toggle');
     this.keyboardToggle = requireButtonElement(document, '#mobile-keyboard-toggle');
+    this.pasteButton = requireButtonElement(document, '#mobile-paste-button');
+    this.pasteSheet = requireElement('mobile-paste-sheet');
+    this.pasteField = requireTextAreaElement('mobile-paste-field');
+    this.pasteClose = requireButtonElement(document, '#mobile-paste-close');
     this.modifierButtons = {
       ctrl: requireButtonElement(document, '[data-modifier="ctrl"]'),
       alt: requireButtonElement(document, '[data-modifier="alt"]'),
@@ -1348,6 +1356,9 @@ class MobileInputController {
     this.moreToggle.addEventListener('click', this.handleMoreToggleClick, { signal });
     this.fullscreenButton.addEventListener('click', this.handleFullscreenClick, { signal });
     this.keyboardToggle.addEventListener('click', this.handleKeyboardToggleClick, { signal });
+    this.pasteButton.addEventListener('click', this.handlePasteClick, { signal });
+    this.pasteField.addEventListener('paste', this.handlePasteFieldPaste, { signal });
+    this.pasteClose.addEventListener('click', this.handlePasteCloseClick, { signal });
     this.input.addEventListener('beforeinput', this.handleBeforeInput, { signal });
     this.input.addEventListener('input', this.handleInput, { signal });
     this.input.addEventListener('keydown', this.handleKeyDown, { signal });
@@ -1590,6 +1601,56 @@ class MobileInputController {
     this.focusInput();
   };
 
+  private readonly handlePasteClick = async (event: MouseEvent): Promise<void> => {
+    if (!this.enabled) {
+      return;
+    }
+    event.preventDefault();
+
+    // Secure context (localhost / HTTPS): read the clipboard directly.
+    if (window.isSecureContext && navigator.clipboard?.readText) {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text.length > 0) {
+          this.terminal.paste(text);
+        }
+        return;
+      } catch {
+        // Permission denied or unavailable — fall back to the paste sheet.
+      }
+    }
+
+    // Non-secure context (LAN IP): the OS paste gesture is the only way in.
+    this.showPasteSheet();
+  };
+
+  private readonly handlePasteFieldPaste = (event: ClipboardEvent): void => {
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (text.length > 0) {
+      event.preventDefault();
+      this.terminal.paste(text);
+    }
+    this.hidePasteSheet();
+  };
+
+  private readonly handlePasteCloseClick = (event: MouseEvent): void => {
+    event.preventDefault();
+    this.hidePasteSheet();
+  };
+
+  private showPasteSheet(): void {
+    this.pasteSheet.hidden = false;
+    this.pasteField.value = '';
+    this.pasteField.focus();
+  }
+
+  private hidePasteSheet(): void {
+    this.pasteSheet.hidden = true;
+    if (this.pasteField.value.length > 0) {
+      this.pasteField.value = '';
+    }
+  }
+
   private readonly handleViewportChange = (): void => {
     const viewportWidth = getViewportWidth();
     const viewportHeight = getViewportHeight();
@@ -1717,6 +1778,7 @@ class MobileInputController {
     this.controls.hidden = !this.enabled;
     if (!this.enabled) {
       this.setMorePageActive(false);
+      this.hidePasteSheet();
     }
 
     this.syncModifierButtons();

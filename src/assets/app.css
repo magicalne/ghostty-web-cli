@@ -453,7 +453,8 @@ textarea {
 }
 
 #mobile-keyboard-toggle,
-#mobile-fullscreen-toggle {
+#mobile-fullscreen-toggle,
+#mobile-paste-button {
   min-width: 3.75rem;
 }
 
@@ -470,6 +471,40 @@ textarea {
   width: 1px;
   height: 1px;
   opacity: 0;
+}
+
+#mobile-paste-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
+  padding: 0.6rem;
+  background: var(--panel-background-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: 0.6rem;
+}
+
+.mobile-paste-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.mobile-paste-field {
+  width: 100%;
+  min-height: 3rem;
+  resize: none;
+  padding: 0.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.4rem;
+  background: var(--panel-background);
+  color: var(--text-color);
+  font: inherit;
+}
+
+#mobile-paste-close {
+  align-self: flex-end;
 }
 
 @media (max-width: 380px) {

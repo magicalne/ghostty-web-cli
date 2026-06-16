@@ -66,8 +66,23 @@
             <button type="button" class="mk" data-action="page-down">PgDn</button>
             <button type="button" class="mk" id="mobile-fullscreen-toggle" aria-pressed="false">Full</button>
             <button type="button" class="mk" id="mobile-keyboard-toggle" aria-pressed="false" aria-label="Toggle system keyboard">Keyboard</button>
+            <button type="button" class="mk" id="mobile-paste-button" aria-label="Paste from clipboard">Paste</button>
           </div>
           <button type="button" class="mk mk--more" id="mobile-more-toggle" aria-pressed="false" aria-label="Show more keys">⋯</button>
+        </div>
+        <div id="mobile-paste-sheet" hidden role="dialog" aria-label="Paste from clipboard">
+          <p class="mobile-paste-hint">Long-press the box, then choose Paste.</p>
+          <textarea
+            id="mobile-paste-field"
+            class="mobile-paste-field"
+            rows="2"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-label="Paste target"
+          ></textarea>
+          <button type="button" class="mk" id="mobile-paste-close" aria-label="Close paste sheet">Close</button>
         </div>
         <label class="sr-only" for="mobile-input">Terminal text input</label>
         <textarea

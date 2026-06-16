@@ -26,6 +26,7 @@ describe('startServer', () => {
         expect(indexText).toContain('id="mobile-key-bar"');
         expect(indexText).toContain('id="mobile-key-page-more"');
         expect(indexText).toContain('id="mobile-keyboard-toggle"');
+        expect(indexText).toContain('id="mobile-paste-button"');
         expect(indexText).toContain('id="mobile-fullscreen-toggle"');
         expect(indexText).toContain('data-modifier="ctrl"');
         expect(indexText).toContain('data-action="escape"');
