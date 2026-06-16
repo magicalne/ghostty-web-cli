@@ -1361,6 +1361,8 @@ class MobileInputController {
   private readonly pasteSheet: HTMLElement;
   private readonly pasteField: HTMLTextAreaElement;
   private readonly pasteClose: HTMLButtonElement;
+  private readonly mobileKeyTrigger: HTMLButtonElement;
+  private readonly dismissButton: HTMLButtonElement;
   private readonly modifierButtons: Record<ModifierName, HTMLButtonElement>;
   private readonly input: HTMLTextAreaElement;
   private readonly abortController = new AbortController();
@@ -1368,6 +1370,7 @@ class MobileInputController {
   private enabled = false;
   private orientation: Orientation;
   private keyboardOpen = false;
+  private mode: 'dot' | 'bar' = 'dot';
   private modifierState: ModifierState = { ...DEFAULT_MODIFIER_STATE };
   private maxViewportHeight = getViewportHeight();
   private composing = false;
@@ -1395,6 +1398,8 @@ class MobileInputController {
     this.pasteSheet = requireElement('mobile-paste-sheet');
     this.pasteField = requireTextAreaElement('mobile-paste-field');
     this.pasteClose = requireButtonElement(document, '#mobile-paste-close');
+    this.mobileKeyTrigger = requireButtonElement(document, '#mobile-key-trigger');
+    this.dismissButton = requireButtonElement(document, '#mobile-dismiss-button');
     this.modifierButtons = {
       ctrl: requireButtonElement(document, '[data-modifier="ctrl"]'),
       alt: requireButtonElement(document, '[data-modifier="alt"]'),
@@ -1417,6 +1422,8 @@ class MobileInputController {
     this.pasteButton.addEventListener('click', this.handlePasteClick, { signal });
     this.pasteField.addEventListener('paste', this.handlePasteFieldPaste, { signal });
     this.pasteClose.addEventListener('click', this.handlePasteCloseClick, { signal });
+    this.mobileKeyTrigger.addEventListener('click', this.handleTriggerClick, { signal });
+    this.dismissButton.addEventListener('click', this.handleDismissClick, { signal });
     this.input.addEventListener('beforeinput', this.handleBeforeInput, { signal });
     this.input.addEventListener('input', this.handleInput, { signal });
     this.input.addEventListener('keydown', this.handleKeyDown, { signal });
@@ -1531,6 +1538,27 @@ class MobileInputController {
 
     event.preventDefault();
     this.toggleKeyboard();
+  };
+
+  private readonly handleTriggerClick = (event: MouseEvent): void => {
+    if (!this.enabled) {
+      return;
+    }
+
+    event.preventDefault();
+    this.mode = 'bar';
+    this.render();
+  };
+
+  private readonly handleDismissClick = (event: MouseEvent): void => {
+    if (!this.enabled) {
+      return;
+    }
+
+    event.preventDefault();
+    this.mode = 'dot';
+    this.setMorePageActive(false);
+    this.render();
   };
 
   private readonly handleInputFocus = (): void => {
@@ -1735,6 +1763,7 @@ class MobileInputController {
       this.input.blur();
       this.keyboardOpen = false;
       this.clearInput();
+      this.mode = 'dot';
     }
 
     if (!this.enabled && this.fullscreenActive) {
@@ -1829,7 +1858,11 @@ class MobileInputController {
     this.appRoot.dataset.mobileOrientation = this.orientation;
     this.appRoot.dataset.mobileKeyboard = String(this.keyboardOpen);
     this.appRoot.dataset.mobileFullscreen = String(this.fullscreenActive);
-    delete this.appRoot.dataset.mobileMode;
+    if (this.enabled) {
+      this.appRoot.dataset.mobileMode = this.mode;
+    } else {
+      delete this.appRoot.dataset.mobileMode;
+    }
     delete this.appRoot.dataset.mobileFallback;
     delete this.appRoot.dataset.mobileLayer;
 
@@ -1860,7 +1893,7 @@ class MobileInputController {
 
     this.fullscreenButton.hidden = !showFullscreenToggle;
     this.fullscreenButton.setAttribute('aria-pressed', this.fullscreenActive ? 'true' : 'false');
-    this.fullscreenButton.textContent = this.fullscreenActive ? 'Exit Full' : 'Full';
+    this.fullscreenButton.textContent = '⛶';
     this.fullscreenButton.setAttribute(
       'aria-label',
       this.fullscreenActive ? 'Exit browser fullscreen' : 'Enter browser fullscreen',

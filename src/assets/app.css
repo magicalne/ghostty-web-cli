@@ -64,10 +64,11 @@ textarea {
 }
 
 #app {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
-  min-height: 100dvh;
+  min-height: 0;
   height: var(--viewport-height, 100dvh);
   background: #000;
   color: var(--text-color);
@@ -389,17 +390,61 @@ textarea {
   gap: 0.35rem;
 }
 
-.mk {
-  flex: 1 1 4rem;
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: 0 0.4rem;
+/* Dot/pie trigger: the collapsed resting state (data-mobile-mode='dot').
+   Floats above the safe area at the bottom-right; the key bar stays hidden
+   until the user taps the trigger open. */
+#mobile-key-trigger {
+  position: absolute;
+  right: max(0.75rem, var(--safe-right));
+  bottom: calc(0.5rem + var(--safe-bottom));
+  z-index: 31;
+  width: 2.5rem;
+  height: 2.5rem;
+  display: none;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--border-strong);
-  border-radius: 0.5rem;
+  border-radius: 50%;
+  background: var(--panel-background-strong);
+  color: var(--text-color);
+  font-size: 1.15rem;
+  box-shadow: var(--shadow-strong);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+#mobile-key-trigger:active {
+  background: var(--key-background-active);
+}
+
+/* In dot mode the controls strip is invisible (transparent, zero padding);
+   only the floating trigger shows. The bar is restored in bar mode. */
+#app[data-mobile-mode='dot'] #mobile-controls {
+  background: transparent;
+  border-top: none;
+  padding: 0;
+}
+
+#app[data-mobile-mode='dot'] #mobile-key-trigger {
+  display: inline-flex;
+}
+
+#app[data-mobile-mode='dot'] #mobile-key-bar {
+  display: none;
+}
+
+.mk {
+  flex: 1 1 2.6rem;
+  min-width: 0;
+  min-height: 2.1rem;
+  padding: 0 0.3rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.45rem;
   background: var(--key-background);
   color: var(--text-color);
   font: inherit;
-  font-size: 0.95rem;
+  font-size: 0.82rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -452,12 +497,6 @@ textarea {
   display: none;
 }
 
-#mobile-keyboard-toggle,
-#mobile-fullscreen-toggle,
-#mobile-paste-button {
-  min-width: 3.75rem;
-}
-
 #mobile-keyboard-toggle[aria-pressed='true'],
 #mobile-fullscreen-toggle[aria-pressed='true'] {
   background: var(--key-background-active);
@@ -507,18 +546,6 @@ textarea {
   align-self: flex-end;
 }
 
-@media (max-width: 380px) {
-  .mk {
-    min-width: 2.45rem;
-    min-height: 2.5rem;
-    padding: 0 0.45rem;
-    font-size: 0.88rem;
-  }
-
-  .mk-arrows .mk {
-    min-width: 2.1rem;
-  }
-}
 .sr-only {
   position: absolute;
   width: 1px;

@@ -18,7 +18,7 @@
       id="app"
       data-mobile-controls="hidden"
       data-mobile-orientation="portrait"
-      data-mobile-mode="closed"
+      data-mobile-mode="dot"
       data-mobile-fallback="false"
       data-mobile-fullscreen="false"
       data-mobile-layer="alpha"
@@ -45,6 +45,7 @@
         </div>
       </section>
       <section id="mobile-controls" hidden aria-label="Terminal key bar">
+        <button type="button" id="mobile-key-trigger" aria-label="Open key bar">◉</button>
         <div id="mobile-key-bar" role="toolbar" aria-label="Special keys">
           <div class="mk-page" id="mobile-key-page-primary">
             <button type="button" class="mk mk--modifier" data-modifier="ctrl" aria-pressed="false">Ctrl</button>
@@ -60,15 +61,16 @@
             </div>
           </div>
           <div class="mk-page" id="mobile-key-page-more" hidden>
-            <button type="button" class="mk" data-action="home">Home</button>
-            <button type="button" class="mk" data-action="end">End</button>
-            <button type="button" class="mk" data-action="page-up">PgUp</button>
-            <button type="button" class="mk" data-action="page-down">PgDn</button>
-            <button type="button" class="mk" id="mobile-fullscreen-toggle" aria-pressed="false">Full</button>
-            <button type="button" class="mk" id="mobile-keyboard-toggle" aria-pressed="false" aria-label="Toggle system keyboard">Keyboard</button>
-            <button type="button" class="mk" id="mobile-paste-button" aria-label="Paste from clipboard">Paste</button>
+            <button type="button" class="mk" data-action="home">⤒</button>
+            <button type="button" class="mk" data-action="end">⤓</button>
+            <button type="button" class="mk" data-action="page-up">⇞</button>
+            <button type="button" class="mk" data-action="page-down">⇟</button>
+            <button type="button" class="mk" id="mobile-fullscreen-toggle" aria-pressed="false" aria-label="Enter browser fullscreen">⛶</button>
+            <button type="button" class="mk" id="mobile-keyboard-toggle" aria-pressed="false" aria-label="Toggle system keyboard">⌨</button>
+            <button type="button" class="mk" id="mobile-paste-button" aria-label="Paste from clipboard">📋</button>
           </div>
           <button type="button" class="mk mk--more" id="mobile-more-toggle" aria-pressed="false" aria-label="Show more keys">⋯</button>
+          <button type="button" class="mk mk--dismiss" id="mobile-dismiss-button" aria-label="Dismiss key bar">✕</button>
         </div>
         <div id="mobile-paste-sheet" hidden role="dialog" aria-label="Paste from clipboard">
           <p class="mobile-paste-hint">Long-press the box, then choose Paste.</p>

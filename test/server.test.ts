@@ -31,6 +31,11 @@ describe('startServer', () => {
         expect(indexText).toContain('data-modifier="ctrl"');
         expect(indexText).toContain('data-action="escape"');
         expect(indexText).toContain('class="mk-arrows"');
+        expect(indexText).toContain('id="mobile-key-trigger"');
+        expect(indexText).toContain('id="mobile-dismiss-button"');
+        expect(indexText).toContain('data-mobile-mode="dot"');
+        expect(indexText).toContain('>⌨<');
+        expect(indexText).toContain('>📋<');
       expect(indexText).toContain('id="mobile-input"');
       expect(indexText).toContain('id="tab-bar"');
       expect(indexText).toContain('id="tab-menu-button"');
@@ -46,6 +51,8 @@ describe('startServer', () => {
       expect(cssText).toContain('#terminal');
       expect(cssText).toContain('#mobile-key-bar');
       expect(cssText).toContain('.mk--modifier');
+      expect(cssText).toContain('#mobile-key-trigger');
+      expect(cssText).toContain("[data-mobile-mode='dot']");
       expect(cssText).toContain('#tab-bar');
       expect(cssText).toContain('.tab-strip-item');
       expect(cssText).toContain('#tab-drawer');
@@ -63,6 +70,8 @@ describe('startServer', () => {
       expect(appSource).toContain('ghostty-web');
       expect(appSource).toContain('visualViewport');
       expect(appSource).toContain('MobileInputController');
+      expect(appSource).toContain('mobileMode');
+      expect(appSource).toContain('handleDismissClick');
       expect(appSource).toContain('requestFullscreen');
       expect(appSource).toContain('handleFullscreenChange');
       expect(appSource).toContain('Symbols Nerd Font Mono');
