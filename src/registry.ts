@@ -13,12 +13,18 @@ const DEFAULT_GC_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_GC_INTERVAL_MS = 60 * 1000;
 const DEFAULT_PERSIST_INTERVAL_MS = 30 * 1000;
 const OUTPUT_BUFFER_MAX_BYTES = 64 * 1024;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+export type SessionSocketRole = 'data' | 'control';
+
+export interface RestoreEntry {
+  cwd: string;
+  command: CreateSessionOptions['command'];
+}
 
 export interface StoredSessionMetadata {
   id: string;
   pid: number;
-  fd: number;
-  pty: string;
   command: CreateSessionOptions['command'];
   cwd: string;
   cols: number;
@@ -32,9 +38,26 @@ export interface SessionRecord<TSocketData = unknown> {
   session: TerminalSession;
   metadata: StoredSessionMetadata;
   outputBuffer: RingBuffer;
-  attachedSockets: Set<Bun.ServerWebSocket<TSocketData>>;
+  dataSockets: Set<Bun.ServerWebSocket<TSocketData>>;
+  controlSockets: Set<Bun.ServerWebSocket<TSocketData>>;
   lastAttachedAt: number;
   disposed: boolean;
+}
+
+export interface SessionAttachResult<TSocketData = unknown> {
+  record: SessionRecord<TSocketData>;
+  replay: string;
+}
+
+export function isValidSessionId(id: string): boolean {
+  return SESSION_ID_PATTERN.test(id);
+}
+
+export function resolveSessionId(proposed: string | undefined): string {
+  if (proposed != null && isValidSessionId(proposed)) {
+    return proposed;
+  }
+  return randomUUID();
 }
 
 class RingBuffer {
@@ -73,6 +96,11 @@ export interface SessionRegistryOptions {
 
 export class SessionRegistry<TSocketData = unknown> {
   private sessions = new Map<string, SessionRecord<TSocketData>>();
+  // cwd/command recovered from disk, replayed lazily when a client reconnects
+  // with the matching id. The old PTY is dead after a restart and cannot be
+  // reopened, so we only restore continuity (id + working directory).
+  private restoreIndex = new Map<string, RestoreEntry>();
+  private stopped = false;
   private gcInterval: ReturnType<typeof setInterval> | null = null;
   private persistInterval: ReturnType<typeof setInterval> | null = null;
   private readonly gcTimeoutMs: number;
@@ -93,26 +121,26 @@ export class SessionRegistry<TSocketData = unknown> {
 
   async initialize(): Promise<void> {
     await mkdir(this.persistDir, { recursive: true });
-    await this.restoreFromDisk();
+    await this.loadRestoreIndex();
     this.gcInterval = setInterval(() => this.gc(), this.gcIntervalMs);
     this.persistInterval = setInterval(() => this.persistAll(), DEFAULT_PERSIST_INTERVAL_MS);
   }
 
-  has(id: string): boolean {
-    const record = this.sessions.get(id);
-    return record != null && !record.disposed;
-  }
+  register(id: string, cols: number, rows: number): SessionRecord<TSocketData> {
+    const restore = this.restoreIndex.get(id);
+    this.restoreIndex.delete(id);
 
-  register(cols: number, rows: number): SessionRecord<TSocketData> {
+    const cwd = restore?.cwd ?? this.cwd;
+    const command = restore?.command ?? this.command;
+
     const session = createSession({
-      command: this.command,
-      cwd: this.cwd,
+      command,
+      cwd,
       env: this.env,
       cols,
       rows,
     });
 
-    const id = randomUUID();
     const meta = session.metadata;
     const now = new Date().toISOString();
     const ringBuffer = new RingBuffer(OUTPUT_BUFFER_MAX_BYTES);
@@ -123,17 +151,16 @@ export class SessionRegistry<TSocketData = unknown> {
       metadata: {
         id,
         pid: meta.pid,
-        fd: meta.fd,
-        pty: meta.pty,
-        command: this.command,
-        cwd: this.cwd,
+        command,
+        cwd,
         cols,
         rows,
         createdAt: now,
         lastAttachedAt: now,
       },
       outputBuffer: ringBuffer,
-      attachedSockets: new Set(),
+      dataSockets: new Set(),
+      controlSockets: new Set(),
       lastAttachedAt: Date.now(),
       disposed: false,
     };
@@ -141,10 +168,11 @@ export class SessionRegistry<TSocketData = unknown> {
       ringBuffer.write(data);
     });
 
-
     session.onExit(() => {
       record.disposed = true;
-      void this.removePersistedMetadata(id);
+      if (!this.stopped) {
+        void this.removePersistedMetadata(id);
+      }
     });
 
     this.sessions.set(id, record);
@@ -155,33 +183,39 @@ export class SessionRegistry<TSocketData = unknown> {
   attach(
     id: string,
     ws: Bun.ServerWebSocket<TSocketData>,
-  ): { record: SessionRecord<TSocketData>; replay: string } | null {
+    role: SessionSocketRole,
+  ): SessionAttachResult<TSocketData> | null {
     const record = this.sessions.get(id);
     if (record == null || record.disposed) {
       return null;
     }
 
-    record.attachedSockets.add(ws);
+    if (role === 'data') {
+      record.dataSockets.add(ws);
+    } else {
+      record.controlSockets.add(ws);
+    }
     record.lastAttachedAt = Date.now();
     record.metadata.lastAttachedAt = new Date().toISOString();
 
-    const replay = record.outputBuffer.read();
-    record.outputBuffer.clear();
+    let replay = '';
+    if (role === 'data') {
+      replay = record.outputBuffer.read();
+      record.outputBuffer.clear();
+    }
 
     return { record, replay };
   }
 
   detach(ws: Bun.ServerWebSocket<TSocketData>): void {
     for (const record of this.sessions.values()) {
-      record.attachedSockets.delete(ws);
+      record.dataSockets.delete(ws);
+      record.controlSockets.delete(ws);
     }
   }
 
-  getSessionSocketCount(id: string): number {
-    return this.sessions.get(id)?.attachedSockets.size ?? 0;
-  }
-
   shutdown(): void {
+    this.stopped = true;
     if (this.gcInterval != null) {
       clearInterval(this.gcInterval);
       this.gcInterval = null;
@@ -192,13 +226,15 @@ export class SessionRegistry<TSocketData = unknown> {
     }
 
     for (const record of this.sessions.values()) {
-      record.attachedSockets.clear();
+      record.dataSockets.clear();
+      record.controlSockets.clear();
       if (!record.disposed) {
         record.session.dispose();
         record.disposed = true;
       }
     }
     this.sessions.clear();
+    this.restoreIndex.clear();
   }
 
   private gc(): void {
@@ -209,7 +245,8 @@ export class SessionRegistry<TSocketData = unknown> {
         void this.removePersistedMetadata(id);
         continue;
       }
-      if (record.attachedSockets.size === 0 && now - record.lastAttachedAt > this.gcTimeoutMs) {
+      const idle = record.dataSockets.size === 0 && record.controlSockets.size === 0;
+      if (idle && now - record.lastAttachedAt > this.gcTimeoutMs) {
         record.session.dispose();
         record.disposed = true;
         this.sessions.delete(id);
@@ -247,7 +284,7 @@ export class SessionRegistry<TSocketData = unknown> {
     }
   }
 
-  private async restoreFromDisk(): Promise<void> {
+  private async loadRestoreIndex(): Promise<void> {
     let entries: string[];
     try {
       entries = await readdir(this.persistDir);
@@ -262,24 +299,17 @@ export class SessionRegistry<TSocketData = unknown> {
       try {
         const raw = await readFile(filePath, 'utf8');
         const stored: StoredSessionMetadata = JSON.parse(raw);
-
-        // Check if the process is still alive.
-        try {
-          process.kill(stored.pid, 0);
-        } catch {
-          // Process is dead — clean up the stale metadata file.
+        if (!isValidSessionId(stored.id)) {
           await rm(filePath, { force: true });
           continue;
         }
-
-        // Process is alive but we cannot reopen the PTY master fd after
-        // restart.  Recreate the session with the same command and cwd so
-        // the user gets a fresh shell in the same working directory.
-        const record = this.register(stored.cols, stored.rows);
-        void this.removePersistedMetadata(stored.id);
-        void this.persistMetadata(record.id);
+        // The previous PTY died with the old server process and cannot be
+        // reopened. Keep only the working directory + command so a reconnect
+        // under the same id spawns a fresh shell where the user left off.
+        this.restoreIndex.set(stored.id, { cwd: stored.cwd, command: stored.command });
       } catch {
-        // Corrupt or unreadable file — skip.
+        // Corrupt or unreadable file — clean up.
+        await rm(filePath, { force: true });
       }
     }
   }

@@ -6,12 +6,18 @@ import {
   resolveGhosttyWasmPath,
 } from './runtime.ts';
 import { normalizeTerminalSize, type SessionCommand } from './session.ts';
-import { SessionRegistry, type SessionRecord } from './registry.ts';
+import {
+  SessionRegistry,
+  resolveSessionId,
+  type SessionRecord,
+  type SessionSocketRole,
+} from './registry.ts';
 
 interface SocketData {
+  role: SessionSocketRole;
+  requestedId?: string;
   cols: number;
   rows: number;
-  sessionRequestId?: string;
   record?: SessionRecord<SocketData>;
 }
 
@@ -81,7 +87,8 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     fetch(request, bunServer) {
       const url = new URL(request.url);
 
-      if (url.pathname === '/ws') {
+      if (url.pathname === '/control' || url.pathname === '/data') {
+        const role: SessionSocketRole = url.pathname === '/control' ? 'control' : 'data';
         const size = normalizeTerminalSize(
           Number.parseInt(url.searchParams.get('cols') || '', 10),
           Number.parseInt(url.searchParams.get('rows') || '', 10),
@@ -89,9 +96,10 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
 
         const upgraded = bunServer.upgrade(request, {
           data: {
+            role,
+            requestedId: url.searchParams.get('id') ?? undefined,
             cols: size.cols,
             rows: size.rows,
-            sessionRequestId: url.searchParams.get('id') ?? undefined,
           },
         });
 
@@ -108,45 +116,64 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     websocket: {
       data: {} as SocketData,
       open(ws) {
-        const requestedId = ws.data.sessionRequestId;
-        const existing = requestedId != null ? registry.attach(requestedId, ws) : null;
+        if (ws.data.role === 'control') {
+          const requestedId = ws.data.requestedId;
+          const existing =
+            requestedId != null ? registry.attach(requestedId, ws, 'control') : null;
 
-        let record: SessionRecord<SocketData>;
-        if (existing != null) {
-          record = existing.record;
-        } else {
-          try {
-            record = registry.register(ws.data.cols, ws.data.rows);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            ws.sendText(`\r\n\u001b[31mFailed to start terminal session: ${message}\u001b[0m\r\n`);
-            ws.close(1011, 'Failed to start session');
-            return;
+          let record: SessionRecord<SocketData>;
+          if (existing != null) {
+            record = existing.record;
+          } else {
+            const id = resolveSessionId(requestedId);
+            try {
+              record = registry.register(id, ws.data.cols, ws.data.rows);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              ws.sendText(JSON.stringify({ type: 'error', message }));
+              ws.close(1011, 'Failed to start session');
+              return;
+            }
+            registry.attach(record.id, ws, 'control');
+            wireSessionForwarding(record);
           }
-          registry.attach(record.id, ws);
-          wireSessionForwarding(record);
+
+          ws.data.record = record;
+          ws.sendText(JSON.stringify({ type: 'session', id: record.id }));
+          return;
         }
 
-        ws.data.record = record;
-        ws.sendText(`\0${JSON.stringify({ type: 'session', id: record.id })}`);
-        if (existing != null && existing.replay.length > 0) {
-          ws.sendText(existing.replay);
+        // data channel: a pure PTY byte pipe keyed by an existing session id.
+        const requestedId = ws.data.requestedId;
+        const attached =
+          requestedId != null ? registry.attach(requestedId, ws, 'data') : null;
+        if (attached == null) {
+          ws.close(1008, 'Unknown session');
+          return;
+        }
+        ws.data.record = attached.record;
+        if (attached.replay.length > 0) {
+          ws.sendText(attached.replay);
         }
       },
       message(ws, message) {
+        if (ws.data.role === 'control') {
+          const record = ws.data.record;
+          if (record == null || record.disposed) {
+            return;
+          }
+          const resize = parseResizeMessage(decodeMessage(message));
+          if (resize) {
+            record.session.resize(resize.cols, resize.rows);
+          }
+          return;
+        }
+
         const record = ws.data.record;
         if (record == null || record.disposed) {
           return;
         }
-
-        const text = decodeMessage(message);
-        const resize = parseResizeMessage(text);
-        if (resize) {
-          record.session.resize(resize.cols, resize.rows);
-          return;
-        }
-
-        record.session.write(text);
+        record.session.write(decodeMessage(message));
       },
       close(ws) {
         registry.detach(ws);
@@ -172,7 +199,7 @@ function wireSessionForwarding(record: SessionRecord<SocketData>): void {
   const probeResponder = new TerminalProbeResponder();
 
   record.session.onData((data) => {
-    for (const socket of record.attachedSockets) {
+    for (const socket of record.dataSockets) {
       if (socket.readyState === WebSocket.OPEN) {
         socket.sendText(data);
       }
@@ -184,10 +211,17 @@ function wireSessionForwarding(record: SessionRecord<SocketData>): void {
   });
 
   record.session.onExit((event) => {
-    for (const socket of record.attachedSockets) {
+    const notice = JSON.stringify({
+      type: 'exit',
+      exitCode: event.exitCode,
+      signal: event.signal,
+    });
+    for (const socket of record.controlSockets) {
       if (socket.readyState === WebSocket.OPEN) {
-        socket.sendText(formatExitNotice(event.exitCode, event.signal));
+        socket.sendText(notice);
       }
+    }
+    for (const socket of [...record.dataSockets, ...record.controlSockets]) {
       if (socket.readyState < WebSocket.CLOSING) {
         socket.close(1000, 'Session ended');
       }
@@ -264,14 +298,6 @@ function parseResizeMessage(text: string): { cols: number; rows: number } | null
   } catch {
     return null;
   }
-}
-
-function formatExitNotice(exitCode: number, signal?: number): string {
-  if (signal === undefined) {
-    return `\r\n\u001b[33mSession exited with code ${exitCode}.\u001b[0m\r\n`;
-  }
-
-  return `\r\n\u001b[33mSession exited with code ${exitCode} (signal ${signal}).\u001b[0m\r\n`;
 }
 
 function createDisplayUrl(host: string, port: number): string {

@@ -684,9 +684,11 @@ class BrowserTabSession {
   readonly terminal: Terminal;
   readonly fitAddon: FitAddon;
   readonly pane: HTMLElement;
-  private socket: WebSocket | null = null;
+  private controlSocket: WebSocket | null = null;
+  private dataSocket: WebSocket | null = null;
   private reconnectTimer: number | null = null;
   private unloading = false;
+  private exited = false;
   private currentSessionId: string | null;
   private readonly onSessionIdUpdate: (oldId: string, newId: string) => void;
   private readonly onTitleChange: (id: string, title: string) => void;
@@ -701,7 +703,7 @@ class BrowserTabSession {
     onSessionIdUpdate: (oldId: string, newId: string) => void;
     onTitleChange: (id: string, title: string) => void;
   }) {
-    this.currentSessionId = options.sessionId;
+    this.currentSessionId = options.sessionId ?? uuid();
     this.onSessionIdUpdate = options.onSessionIdUpdate;
     this.onTitleChange = options.onTitleChange;
 
@@ -768,7 +770,7 @@ class BrowserTabSession {
   activate(): void {
     this.pane.hidden = false;
     this.fitAddon.fit();
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+    if (!this.controlSocket || this.controlSocket.readyState !== WebSocket.OPEN) {
       this.connect();
     }
   }
@@ -785,29 +787,29 @@ class BrowserTabSession {
     if (this.unloading) {
       return;
     }
-    if (this.socket && this.socket.readyState <= WebSocket.CONNECTING) {
+    if (this.controlSocket && this.controlSocket.readyState <= WebSocket.CONNECTING) {
       return;
     }
 
-    this.socket = new WebSocket(
-      createWebSocketUrl(this.terminal.cols, this.terminal.rows, this.currentSessionId ?? undefined),
+    if (this.currentSessionId == null) {
+      this.currentSessionId = uuid();
+    }
+
+    this.exited = false;
+    this.controlSocket = new WebSocket(
+      createControlSocketUrl(this.terminal.cols, this.terminal.rows, this.currentSessionId),
     );
 
-    this.socket.addEventListener('open', () => {
+    this.controlSocket.addEventListener('open', () => {
       this.sendResize(this.terminal.cols, this.terminal.rows);
     });
 
-    this.socket.addEventListener('message', (event) => {
-      void this.writeSocketData(event.data);
+    this.controlSocket.addEventListener('message', (event) => {
+      void this.handleControlEvent(event.data);
     });
 
-    this.socket.addEventListener('close', () => {
-      if (this.unloading) {
-        return;
-      }
-
-      this.terminal.write('\r\n\u001b[31mConnection lost. Reconnecting...\u001b[0m\r\n');
-      this.scheduleReconnect();
+    this.controlSocket.addEventListener('close', (event) => {
+      this.handleSocketClose(event.code);
     });
   }
 
@@ -821,24 +823,24 @@ class BrowserTabSession {
     this.touchHandler.dispose();
     this.terminalDataDispose.dispose();
     this.terminalResizeDispose.dispose();
-    this.socket?.close();
+    this.teardownSockets();
     this.pane.remove();
   }
 
   sendSocketData(data: string): void {
-    if (this.socket?.readyState !== WebSocket.OPEN) {
+    if (this.dataSocket?.readyState !== WebSocket.OPEN) {
       return;
     }
 
-    this.socket.send(data);
+    this.dataSocket.send(data);
   }
 
   private sendResize(cols: number, rows: number): void {
-    if (this.socket?.readyState !== WebSocket.OPEN) {
+    if (this.controlSocket?.readyState !== WebSocket.OPEN) {
       return;
     }
 
-    this.socket.send(JSON.stringify({ type: 'resize', cols, rows }));
+    this.controlSocket.send(JSON.stringify({ type: 'resize', cols, rows }));
   }
 
   private scheduleReconnect(): void {
@@ -852,43 +854,99 @@ class BrowserTabSession {
     }, RECONNECT_DELAY_MS);
   }
 
-  private handleControlMessage(text: string): boolean {
-    if (text.charCodeAt(0) !== 0x00) {
-      return false;
-    }
-
-    try {
-      const payload = JSON.parse(text.slice(1).trim());
-      if (payload.type === 'session' && typeof payload.id === 'string') {
-        const oldId = this.currentSessionId;
-        this.currentSessionId = payload.id;
-        if (oldId && oldId !== payload.id) {
-          this.onSessionIdUpdate(oldId, payload.id);
-        }
-
-        return true;
-      }
-    } catch {
-      // Not a valid control message — treat as terminal data.
-    }
-
-    return false;
+  private teardownSockets(): void {
+    this.controlSocket?.close();
+    this.dataSocket?.close();
+    this.controlSocket = null;
+    this.dataSocket = null;
   }
 
-  private async writeSocketData(data: Blob | string | ArrayBuffer): Promise<void> {
-    let text: string;
-    if (typeof data === 'string') {
-      text = data;
-    } else if (data instanceof Blob) {
-      text = await data.text();
-    } else {
-      text = new TextDecoder().decode(data);
-    }
-
-    if (this.handleControlMessage(text)) {
+  private handleSocketClose(code: number): void {
+    if (this.unloading || this.reconnectTimer !== null) {
       return;
     }
 
+    // 1000 = clean server-side close (the shell exited). Do not auto-respawn.
+    if (code === 1000) {
+      if (!this.exited) {
+        this.exited = true;
+        this.terminal.write('\r\n\u001b[33mSession ended.\u001b[0m\r\n');
+      }
+      return;
+    }
+
+    this.terminal.write('\r\n\u001b[31mConnection lost. Reconnecting...\u001b[0m\r\n');
+    this.teardownSockets();
+    this.scheduleReconnect();
+  }
+
+  private async handleControlEvent(data: Blob | string | ArrayBuffer): Promise<void> {
+    const text = await decodePayload(data);
+
+    let payload: {
+      type?: string;
+      id?: unknown;
+      exitCode?: unknown;
+      signal?: unknown;
+      message?: unknown;
+    };
+    try {
+      payload = JSON.parse(text) as typeof payload;
+    } catch {
+      return;
+    }
+
+    if (payload.type === 'session' && typeof payload.id === 'string') {
+      this.applySessionId(payload.id);
+      this.openDataSocket();
+      return;
+    }
+
+    if (payload.type === 'exit') {
+      this.exited = true;
+      const code = typeof payload.exitCode === 'number' ? payload.exitCode : 0;
+      const signal = typeof payload.signal === 'number' ? payload.signal : undefined;
+      const suffix = signal !== undefined ? ` (signal ${signal})` : '';
+      this.terminal.write(`\r\n\u001b[33mSession exited with code ${code}${suffix}.\u001b[0m\r\n`);
+      return;
+    }
+
+    if (payload.type === 'error' && typeof payload.message === 'string') {
+      this.exited = true;
+      this.terminal.write(`\r\n\u001b[31m${payload.message}\u001b[0m\r\n`);
+    }
+  }
+
+  private applySessionId(id: string): void {
+    const oldId = this.currentSessionId;
+    this.currentSessionId = id;
+    if (oldId != null && oldId !== id) {
+      this.onSessionIdUpdate(oldId, id);
+    }
+  }
+
+  private openDataSocket(): void {
+    if (this.dataSocket && this.dataSocket.readyState <= WebSocket.CONNECTING) {
+      return;
+    }
+    const id = this.currentSessionId;
+    if (id == null) {
+      return;
+    }
+
+    this.dataSocket = new WebSocket(createDataSocketUrl(id));
+
+    this.dataSocket.addEventListener('message', (event) => {
+      void this.writeTerminalData(event.data);
+    });
+
+    this.dataSocket.addEventListener('close', (event) => {
+      this.handleSocketClose(event.code);
+    });
+  }
+
+  private async writeTerminalData(data: Blob | string | ArrayBuffer): Promise<void> {
+    const text = await decodePayload(data);
     this.terminal.write(text);
   }
 }
@@ -1992,15 +2050,34 @@ function requireButtonElement(parent: ParentNode, selector: string): HTMLButtonE
 
   return element;
 }
-function createWebSocketUrl(cols: number, rows: number, sessionId?: string): string {
-  const url = new URL('/ws', window.location.href);
-  url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+function createControlSocketUrl(cols: number, rows: number, sessionId: string): string {
+  const url = buildWebSocketUrl('/control');
   url.searchParams.set('cols', String(cols));
   url.searchParams.set('rows', String(rows));
-  if (sessionId != null) {
-    url.searchParams.set('id', sessionId);
-  }
+  url.searchParams.set('id', sessionId);
   return url.toString();
+}
+
+function createDataSocketUrl(sessionId: string): string {
+  const url = buildWebSocketUrl('/data');
+  url.searchParams.set('id', sessionId);
+  return url.toString();
+}
+
+function buildWebSocketUrl(pathname: string): URL {
+  const url = new URL(pathname, window.location.href);
+  url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url;
+}
+
+async function decodePayload(data: Blob | string | ArrayBuffer): Promise<string> {
+  if (typeof data === 'string') {
+    return data;
+  }
+  if (data instanceof Blob) {
+    return data.text();
+  }
+  return new TextDecoder().decode(data);
 }
 
 function encodeCtrlCharacter(character: string): string | null {

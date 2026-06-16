@@ -96,7 +96,7 @@ describe('startServer', () => {
     const markerPath = join(markerDirectory, 'closed.txt');
     const shellScript = [
       'printf "__READY__\\n"',
-      'trap "printf CLOSED > \\\"$1\\\"" EXIT HUP TERM',
+      'trap "printf CLOSED > \\"$1\\"" EXIT HUP TERM',
       'while IFS= read -r line; do',
       '  if [ "$line" = "__SIZE__" ]; then',
       '    stty size',
@@ -113,37 +113,16 @@ describe('startServer', () => {
     });
 
     try {
-      const ws = new WebSocket(server.url.replace('http', 'ws') + '/ws?cols=80&rows=24');
-      const output = await new Promise<string>((resolve, reject) => {
-        let buffer = '';
-        let sentCommands = false;
-        const timeout = setTimeout(() => {
-          ws.close();
-          reject(new Error('websocket timeout'));
-        }, 5000);
-
-        ws.addEventListener('message', (event) => {
-          buffer += decodeWebSocketData(event.data);
-
-          if (buffer.includes('__READY__') && !sentCommands) {
-            sentCommands = true;
-            ws.send('ping\n');
-            ws.send(JSON.stringify({ type: 'resize', cols: 120, rows: 40 }));
-            ws.send('__SIZE__\n');
-          }
-
-          if (buffer.includes('ECHO:ping') && buffer.includes('40 120')) {
-            clearTimeout(timeout);
-            resolve(buffer);
-            ws.close();
-          }
-        });
-
-        ws.addEventListener('error', () => {
-          clearTimeout(timeout);
-          reject(new Error('websocket error'));
-        });
-      });
+      const baseWsUrl = server.url.replace('http', 'ws');
+      const client = await SessionClient.open(baseWsUrl);
+      await client.waitFor((buf) => buf.includes('__READY__'));
+      client.send('ping\n');
+      client.resize(120, 40);
+      client.send('__SIZE__\n');
+      const output = await client.waitFor(
+        (buf) => buf.includes('ECHO:ping') && buf.includes('40 120'),
+      );
+      client.close();
 
       expect(output).toContain('ECHO:ping');
       expect(output).toContain('40 120');
@@ -188,10 +167,12 @@ describe('startServer', () => {
     });
 
     try {
-      const output = await collectWebsocket(
-        server.url.replace('http', 'ws') + '/ws?cols=80&rows=24',
+      const baseWsUrl = server.url.replace('http', 'ws');
+      const client = await SessionClient.open(baseWsUrl);
+      const output = await client.waitFor(
         (buf) => buf.includes('PROBE_OK') || buf.includes('PROBE_FAIL'),
       );
+      client.close();
       expect(output).toContain('PROBE_OK');
       expect(output).not.toContain('PROBE_FAIL');
     } finally {
@@ -216,26 +197,23 @@ describe('startServer', () => {
     });
 
     try {
-      const first = await collectWebsocket(
-        server.url.replace('http', 'ws') + '/ws?cols=80&rows=24',
-        (buf) => buf.includes('COUNT:3'),
-      );
-      const sessionId = extractSessionId(first);
-      expect(sessionId).toBeDefined();
-      expect(first).toContain('COUNT:0');
+      const baseWsUrl = server.url.replace('http', 'ws');
+      const first = await SessionClient.open(baseWsUrl);
+      await first.waitFor((buf) => buf.includes('COUNT:3'));
+      const sessionId = first.id;
+      first.close();
 
       await Bun.sleep(600);
 
-      const second = await collectWebsocket(
-        server.url.replace('http', 'ws') + `/ws?cols=80&rows=24&id=${sessionId ?? ''}`,
-        (buf) => {
-          const match = buf.match(/COUNT:(\d+)/g);
-          return match != null && Number(match[match.length - 1]!.split(':')[1]) >= 6;
-        },
-      );
+      const second = await SessionClient.open(baseWsUrl, { id: sessionId });
+      const output = await second.waitFor((buf) => {
+        const match = buf.match(/COUNT:(\d+)/g);
+        return match != null && Number(match[match.length - 1]!.split(':')[1]) >= 6;
+      });
+      second.close();
 
-      expect(extractSessionId(second)).toBe(sessionId);
-      const counts = second.match(/COUNT:(\d+)/g)!.map((m) => Number(m.split(':')[1]));
+      expect(second.id).toBe(sessionId);
+      const counts = output.match(/COUNT:(\d+)/g)!.map((m) => Number(m.split(':')[1]));
       expect(Math.max(...counts)).toBeGreaterThan(3);
     } finally {
       await server.stop();
@@ -246,31 +224,103 @@ describe('startServer', () => {
     const server = await startFixtureServer(
       {
         file: shell,
-        args: ['-lc', 'printf "READY\\n"; sleep 30'],
+        args: ['-lc', 'printf "BOOT:%s\\n" "$$"; sleep 30'],
         display: '/bin/sh -lc',
       },
       { sessionGcTimeoutMs: 150, sessionGcIntervalMs: 50 },
     );
 
     try {
-      const first = await collectWebsocket(
-        server.url.replace('http', 'ws') + '/ws?cols=80&rows=24',
-        (buf) => buf.includes('READY'),
-      );
-      const sessionId = extractSessionId(first);
-      expect(sessionId).toBeDefined();
+      const baseWsUrl = server.url.replace('http', 'ws');
+      const first = await SessionClient.open(baseWsUrl);
+      const firstOutput = await first.waitFor((buf) => /BOOT:\d+/.test(buf));
+      const sessionId = first.id;
+      const firstPid = firstOutput.match(/BOOT:(\d+)/)![1]!;
+      first.close();
 
       await Bun.sleep(500);
 
-      const second = await collectWebsocket(
-        server.url.replace('http', 'ws') + `/ws?cols=80&rows=24&id=${sessionId ?? ''}`,
-        (buf) => buf.includes('READY'),
-      );
-      const reconnectedId = extractSessionId(second);
-      expect(reconnectedId).toBeDefined();
-      expect(reconnectedId).not.toBe(sessionId);
+      const second = await SessionClient.open(baseWsUrl, { id: sessionId });
+      const secondOutput = await second.waitFor((buf) => /BOOT:\d+/.test(buf));
+      const secondPid = secondOutput.match(/BOOT:(\d+)/)![1]!;
+      second.close();
+
+      // Same id (client-proposed), fresh process: GC reclaimed the old one.
+      expect(second.id).toBe(sessionId);
+      expect(secondPid).not.toBe(firstPid);
     } finally {
       await server.stop();
+    }
+  });
+
+  test('keeps control metadata off the PTY data channel', async () => {
+    const server = await startFixtureServer({
+      file: shell,
+      args: ['-lc', 'printf "READY\\n"; cat'],
+      display: '/bin/sh -lc',
+    });
+
+    try {
+      const baseWsUrl = server.url.replace('http', 'ws');
+      const client = await SessionClient.open(baseWsUrl);
+      const output = await client.waitFor((buf) => buf.includes('READY'));
+      client.close();
+
+      // The session id travels on the control channel; the data channel must
+      // never carry control JSON or the old null-byte sentinel.
+      expect(output).not.toContain('"type":"session"');
+      expect(output).not.toContain('\0');
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('restores the working directory after a server restart', async () => {
+    const persistDir = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-session-'));
+    const restoredCwd = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-cwd-'));
+    const command = { file: shell, args: ['-lc', 'pwd; sleep 30'], display: '/bin/sh -lc' };
+
+    const first = await startServer({
+      host: '127.0.0.1',
+      port: 0,
+      cwd: restoredCwd,
+      env: process.env,
+      command,
+      sessionPersistDir: persistDir,
+    });
+
+    let sessionId: string;
+    try {
+      const baseWsUrl = first.url.replace('http', 'ws');
+      const client = await SessionClient.open(baseWsUrl);
+      await client.waitFor((buf) => buf.includes(restoredCwd));
+      sessionId = client.id;
+      client.close();
+    } finally {
+      await first.stop();
+    }
+
+    // Restart with the same persist dir but a different default cwd. If the
+    // restore index works, the session reopens in restoredCwd, not the default.
+    const second = await startServer({
+      host: '127.0.0.1',
+      port: 0,
+      cwd: process.cwd(),
+      env: process.env,
+      command,
+      sessionPersistDir: persistDir,
+    });
+
+    try {
+      const baseWsUrl = second.url.replace('http', 'ws');
+      const client = await SessionClient.open(baseWsUrl, { id: sessionId });
+      const output = await client.waitFor((buf) => buf.includes(restoredCwd));
+      client.close();
+
+      expect(client.id).toBe(sessionId);
+      expect(output).toContain(restoredCwd);
+    } finally {
+      await second.stop();
     }
   });
 });
@@ -291,32 +341,108 @@ async function startFixtureServer(
   });
 }
 
-async function collectWebsocket(url: string, done: (buffer: string) => boolean, timeoutMs = 5000): Promise<string> {
-  const ws = new WebSocket(url);
-  return new Promise<string>((resolve, reject) => {
-    let buffer = '';
-    const timer = setTimeout(() => {
-      ws.close();
-      reject(new Error('websocket timeout'));
-    }, timeoutMs);
-    ws.addEventListener('message', (event) => {
-      buffer += decodeWebSocketData(event.data);
-      if (done(buffer)) {
-        clearTimeout(timer);
-        resolve(buffer);
-        ws.close();
-      }
-    });
-    ws.addEventListener('error', () => {
-      clearTimeout(timer);
-      reject(new Error('websocket error'));
-    });
-  });
-}
+class SessionClient {
+  readonly id: string;
+  readonly control: WebSocket;
+  readonly data: WebSocket;
+  buffer = '';
 
-function extractSessionId(buffer: string): string | undefined {
-  const match = buffer.match(/\0\{"type":"session","id":"([^"]+)"\}/);
-  return match?.[1];
+  private constructor(id: string, control: WebSocket, data: WebSocket) {
+    this.id = id;
+    this.control = control;
+    this.data = data;
+    this.data.addEventListener('message', (event) => {
+      this.buffer += decodeWebSocketData(event.data);
+    });
+  }
+
+  static async open(
+    baseWsUrl: string,
+    opts: { id?: string; cols?: number; rows?: number; timeoutMs?: number } = {},
+  ): Promise<SessionClient> {
+    const cols = opts.cols ?? 80;
+    const rows = opts.rows ?? 24;
+    const proposedId = opts.id ?? crypto.randomUUID();
+    const timeoutMs = opts.timeoutMs ?? 5000;
+
+    const control = new WebSocket(`${baseWsUrl}/control?cols=${cols}&rows=${rows}&id=${proposedId}`);
+    const sessionId = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        control.close();
+        reject(new Error('control handshake timeout'));
+      }, timeoutMs);
+      control.addEventListener('message', (event) => {
+        try {
+          const payload = JSON.parse(decodeWebSocketData(event.data));
+          if (payload.type === 'session' && typeof payload.id === 'string') {
+            clearTimeout(timer);
+            resolve(payload.id);
+          }
+        } catch {
+          // Ignore non-session control frames.
+        }
+      });
+      control.addEventListener('error', () => {
+        clearTimeout(timer);
+        reject(new Error('control socket error'));
+      });
+    });
+
+    const data = new WebSocket(`${baseWsUrl}/data?id=${sessionId}`);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        data.close();
+        reject(new Error('data socket open timeout'));
+      }, timeoutMs);
+      data.addEventListener('open', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      data.addEventListener('error', () => {
+        clearTimeout(timer);
+        reject(new Error('data socket error'));
+      });
+    });
+
+    return new SessionClient(sessionId, control, data);
+  }
+
+  send(text: string): void {
+    this.data.send(text);
+  }
+
+  resize(cols: number, rows: number): void {
+    this.control.send(JSON.stringify({ type: 'resize', cols, rows }));
+  }
+
+  waitFor(done: (buffer: string) => boolean, timeoutMs = 5000): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      if (done(this.buffer)) {
+        resolve(this.buffer);
+        return;
+      }
+      const timer = setTimeout(() => {
+        reject(new Error('waitFor timeout'));
+      }, timeoutMs);
+      const onMessage = () => {
+        if (done(this.buffer)) {
+          clearTimeout(timer);
+          this.data.removeEventListener('message', onMessage);
+          resolve(this.buffer);
+        }
+      };
+      this.data.addEventListener('message', onMessage);
+      this.data.addEventListener('error', () => {
+        clearTimeout(timer);
+        reject(new Error('data socket error during waitFor'));
+      });
+    });
+  }
+
+  close(): void {
+    this.control.close();
+    this.data.close();
+  }
 }
 
 function decodeWebSocketData(data: string | Blob | ArrayBuffer): string {
