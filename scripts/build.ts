@@ -21,7 +21,7 @@ const projectRoot = process.cwd();
 const distDirectory = resolve(projectRoot, 'dist');
 const buildDirectory = join(distDirectory, '.build');
 const entrypointPath = join(buildDirectory, 'compiled-entry.ts');
-const binaryName = process.platform === 'win32' ? 'ghostty-web-cli.exe' : 'ghostty-web-cli';
+const binaryName = process.platform === 'win32' ? 'wraith.exe' : 'wraith';
 const binaryPath = join(distDirectory, binaryName);
 
 try {
@@ -45,7 +45,7 @@ try {
   }
 
   if (!buildResult.success) {
-    throw new AggregateError(buildResult.logs, 'Failed to build ghostty-web-cli binary.');
+    throw new AggregateError(buildResult.logs, 'Failed to build wraith binary.');
   }
 
   if (process.platform !== 'win32') {
@@ -120,7 +120,7 @@ function createCompiledEntrypoint(assets: readonly EmbeddedRuntimeAsset[]): stri
   return [
     "import { registerEmbeddedRuntimeAssets } from '../../src/runtime.ts';",
     `registerEmbeddedRuntimeAssets(${JSON.stringify(assets)});`,
-    "await import('../../bin/ghostty-web-cli.ts');",
+    "await import('../../bin/wraith.ts');",
     '',
   ].join('\n');
 }

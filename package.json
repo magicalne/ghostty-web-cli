@@ -1,14 +1,14 @@
 {
-  "name": "ghostty-web-cli",
+  "name": "wraith",
   "version": "0.1.0",
-  "description": "CLI for running a local ghostty-web terminal server",
+  "description": "A web terminal built on ghostty-web",
   "type": "module",
   "bin": {
-    "ghostty-web-cli": "./bin/ghostty-web-cli.ts"
+    "wraith": "./bin/wraith.ts"
   },
   "scripts": {
     "build": "bun run ./scripts/build.ts",
-    "start": "bun run ./bin/ghostty-web-cli.ts",
+    "start": "bun run ./bin/wraith.ts",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit"
   },

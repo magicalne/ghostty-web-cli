@@ -92,7 +92,7 @@ describe('startServer', () => {
   });
 
   test('relays PTY output, handles resize messages, and cleans up sessions', async () => {
-    const markerDirectory = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-server-'));
+    const markerDirectory = mkdtempSync(join(tmpdir(), 'wraith-server-'));
     const markerPath = join(markerDirectory, 'closed.txt');
     const shellScript = [
       'printf "__READY__\\n"',
@@ -276,8 +276,8 @@ describe('startServer', () => {
   });
 
   test('restores the working directory after a server restart', async () => {
-    const persistDir = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-session-'));
-    const restoredCwd = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-cwd-'));
+  const persistDir = mkdtempSync(join(tmpdir(), 'wraith-session-'));
+  const restoredCwd = mkdtempSync(join(tmpdir(), 'wraith-cwd-'));
     const command = { file: shell, args: ['-lc', 'pwd; sleep 30'], display: '/bin/sh -lc' };
 
     const first = await startServer({
@@ -335,7 +335,7 @@ async function startFixtureServer(
     cwd: process.cwd(),
     env: process.env,
     command,
-    sessionPersistDir: mkdtempSync(join(tmpdir(), 'ghostty-web-cli-session-')),
+    sessionPersistDir: mkdtempSync(join(tmpdir(), 'wraith-session-')),
     sessionGcTimeoutMs: options.sessionGcTimeoutMs,
     sessionGcIntervalMs: options.sessionGcIntervalMs,
   });

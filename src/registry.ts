@@ -8,7 +8,7 @@ import {
   type TerminalSession,
 } from './session.ts';
 
-const DEFAULT_SESSION_DIR = '/tmp/ghostty-web-cli/sessions';
+const DEFAULT_SESSION_DIR = '/tmp/wraith/sessions';
 const DEFAULT_GC_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_GC_INTERVAL_MS = 60 * 1000;
 const DEFAULT_PERSIST_INTERVAL_MS = 30 * 1000;

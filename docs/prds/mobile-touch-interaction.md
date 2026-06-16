@@ -1,4 +1,4 @@
-# Mobile Touch Interaction for ghostty-web-cli
+# Mobile Touch Interaction for wraith
 
 ## Problem
 

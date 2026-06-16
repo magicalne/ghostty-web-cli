@@ -60,7 +60,7 @@ const WASM_HEADERS = { 'Content-Type': 'application/wasm' };
 const FONT_TTF_HEADERS = { 'Content-Type': 'font/ttf' };
 const TEXT_HEADERS = { 'Content-Type': 'text/plain; charset=utf-8' };
 const PRIMARY_DEVICE_ATTRIBUTES_RESPONSE = '\u001b[?1;2c';
-const XTVERSION_RESPONSE = '\u001bP>|ghostty-web-cli\u001b\\';
+const XTVERSION_RESPONSE = '\u001bP>|wraith\u001b\\';
 const TERMINAL_BACKGROUND_RESPONSE = '\u001b]11;rgb:0000/0000/0000\u001b\\';
 const MAX_PROBE_BUFFER = 512;
 const BACKGROUND_QUERY_PATTERN = /\u001b\]11;\?(?:\u001b\\|\u0007)/g;

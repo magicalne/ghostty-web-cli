@@ -114,7 +114,7 @@ function materializeEmbeddedRuntimeFile(relativePath: string): string | null {
 
 function getEmbeddedRuntimeRoot(): string {
   if (!embeddedRuntimeRoot) {
-    embeddedRuntimeRoot = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-'));
+    embeddedRuntimeRoot = mkdtempSync(join(tmpdir(), 'wraith-'));
   }
 
   return embeddedRuntimeRoot;

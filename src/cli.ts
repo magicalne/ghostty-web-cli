@@ -144,7 +144,7 @@ export function parseCliArgs(
   };
 }
 
-export function formatHelp(programName = 'ghostty-web-cli'): string {
+export function formatHelp(programName = 'wraith'): string {
   return [
     `Usage: ${programName} [--host HOST] [--port PORT] [--cwd PATH] [-- COMMAND...]`,
     '',

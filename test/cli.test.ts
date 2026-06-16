@@ -28,7 +28,7 @@ describe('parseCliArgs', () => {
 
   test('parses host, port, cwd, and command after separator', () => {
     const cwd = process.cwd();
-    const commandDirectory = mkdtempSync(join(tmpdir(), 'ghostty-web-cli-cli-'));
+    const commandDirectory = mkdtempSync(join(tmpdir(), 'wraith-cli-'));
 
     const result = parseCliArgs(
       ['--host=0.0.0.0', '--port', '9000', '--cwd', commandDirectory, '--', 'tmux', 'attach'],
@@ -73,7 +73,7 @@ describe('formatHelp', () => {
   test('documents the supported flags and tmux usage', () => {
     const help = formatHelp();
 
-    expect(help).toContain('Usage: ghostty-web-cli');
+    expect(help).toContain('Usage: wraith');
     expect(help).toContain('--host HOST');
     expect(help).toContain('--port PORT');
     expect(help).toContain('--cwd PATH');

@@ -11,8 +11,8 @@ const MOBILE_PHONE_MAX_EDGE_PX = 900;
 const MOBILE_KEYBOARD_OPEN_THRESHOLD_PX = 120;
 const MOBILE_REPEAT_INITIAL_DELAY_MS = 325;
 const MOBILE_REPEAT_INTERVAL_MS = 70;
-const SESSION_ID_STORAGE_KEY = 'ghostty-web-cli.session.id';
-const TABS_STORAGE_KEY = 'ghostty-web-cli.tabs';
+const SESSION_ID_STORAGE_KEY = 'wraith.session.id';
+const TABS_STORAGE_KEY = 'wraith.tabs';
 
 function uuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -2171,6 +2171,6 @@ function getButtonTarget(target: EventTarget | null): HTMLButtonElement | null {
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   void bootstrap().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    document.body.textContent = `ghostty-web-cli failed to start: ${message}`;
+    document.body.textContent = `wraith failed to start: ${message}`;
   });
 }
