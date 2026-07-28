@@ -162,7 +162,7 @@ describe('startServer', () => {
       'process.stdin.on("data", (chunk) => {',
       '  buffer += chunk.toString("utf8");',
       '  if (buffer.includes("\\u001b[?1;2c")) {',
-      '    process.stdout.write("\\nPROBE_OK\\n");',
+      '    process.stdout.write(`\\nPROBE_OK:${Buffer.from(buffer, "utf8").toString("hex")}\\n`);',
       '    process.exit(0);',
       '  }',
       '});',
@@ -179,11 +179,19 @@ describe('startServer', () => {
       const baseWsUrl = server.url.replace('http', 'ws');
       const client = await SessionClient.open(baseWsUrl);
       const output = await client.waitFor(
-        (buf) => buf.includes('PROBE_OK') || buf.includes('PROBE_FAIL'),
+        (buf) => buf.includes('PROBE_OK:') || buf.includes('PROBE_FAIL'),
       );
       client.close();
-      expect(output).toContain('PROBE_OK');
       expect(output).not.toContain('PROBE_FAIL');
+      const okMatch = output.match(/PROBE_OK:([0-9a-f]+)/);
+      expect(okMatch).not.toBeNull();
+      const received = Buffer.from(okMatch![1]!, 'hex').toString('utf8');
+      // XTGETTCAP replies must use the `1+r` reply prefix and precede the DA1
+      // terminator; a `+q` reply is unrecognized by shells and its payload
+      // leaks into the commandline as typed hex garbage.
+      expect(received).toContain('\u001bP1+r696e646e=');
+      expect(received).toContain('\u001bP1+r71756572792d6f732d6e616d65=');
+      expect(received).not.toContain('\u001bP1+q');
     } finally {
       await server.stop();
     }
