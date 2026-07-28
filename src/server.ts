@@ -367,11 +367,14 @@ function collectProbeResponses(
 function buildXtgettcapResponse(encodedCapability: string): string | null {
   const capability = decodeHex(encodedCapability).toLowerCase();
 
+  // XTGETTCAP replies use `1+r` (query is `+q`, reply is `+r` per xterm
+  // ctlseqs). A `+q` reply is unrecognized by shells and its payload leaks
+  // into the commandline as typed hex garbage.
   switch (capability) {
     case 'indn':
-      return `\u001bP1+q${encodedCapability}=${encodeHex('\u001b[%p1%dS')}\u001b\\`;
+      return `\u001bP1+r${encodedCapability}=${encodeHex('\u001b[%p1%dS')}\u001b\\`;
     case 'query-os-name':
-      return `\u001bP1+q${encodedCapability}=${encodeHex(getTerminalOsName())}\u001b\\`;
+      return `\u001bP1+r${encodedCapability}=${encodeHex(getTerminalOsName())}\u001b\\`;
     default:
       return null;
   }
