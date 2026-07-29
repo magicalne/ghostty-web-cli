@@ -70,7 +70,7 @@ bun run build                       # produce dist/wraith standalone binary
 - **Dependency injection:** components take options objects (`StartServerOptions`, `MobileControllerOptions`) and closures (`setActiveTabSession` hands the live `terminal`/`sendData` to the mobile controller when tabs switch).
 - **Error handling:** server I/O (registry persistence, restore index) is best-effort — failures are swallowed and operation continues. `session.dispose()`/`handleExit` are idempotent and tolerate double-close/`ESRV`. `main()` catches everything → `stderr` + exit code 1. There is **no auth, no retry, no metrics** (localhost by default).
 - **Async:** PTY output is an async reader pump on the fd; `setInterval` drives GC/persist (cleared in `shutdown()`); terminal refit is rAF-batched (`scheduleFit`).
-- **State machines:** modifier keys cycle `off → armed → locked → off` (`armed` applies to the next key then auto-clears; `locked` persists); the mobile bar has a `dot ↔ bar` mode.
+- **State machines:** modifier keys cycle `off → armed → locked → off` (`armed` applies to the next key then auto-clears; `locked` persists); the mobile key bar is a single persistent strip with a collapsible second row (no mode system).
 
 ## Important Files
 
@@ -91,7 +91,7 @@ bun run build                       # produce dist/wraith standalone binary
 
 ## Testing & QA
 
-- Framework: **`bun:test`** (`describe`/`test`/`expect`). ~37 tests across 4 files:
+- Framework: **`bun:test`** (`describe`/`test`/`expect`). ~48 tests across 4 files:
   - `test/app.test.ts` — pure-helper unit tests for exported functions in `app.ts` (no DOM).
   - `test/server.test.ts` — integration: real PTY + WebSocket round-trips, reconnect/replay, idle GC, and served-markup assertions for `/`, `/app.css`, `/app.js`, etc.
   - `test/cli.test.ts` — `parseCliArgs` / `formatHelp` (flags, `--` command, error paths).

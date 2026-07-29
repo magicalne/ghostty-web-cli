@@ -15,6 +15,7 @@ import {
   deriveOrientation,
   deriveViewportState,
   encodeSgrMouse,
+  isCellInSelection,
   isPhoneSizedTouchDevice,
   isRepeatableInput,
   toggleModifierState,
@@ -265,6 +266,37 @@ describe('clientToCell', () => {
     const result = clientToCell(110, 50, 10, 10, 10, 20, 80, 24);
     expect(result.col).toBe(11);  // floor((110-10)/10) + 1
     expect(result.row).toBe(3);   // floor((50-10)/20) + 1
+  });
+});
+
+describe('isCellInSelection', () => {
+  const range = { start: { x: 4, y: 2 }, end: { x: 7, y: 4 } };
+
+  test('accepts cells on the start row from the start column onward', () => {
+    expect(isCellInSelection(4, 2, range)).toBe(true);
+    expect(isCellInSelection(79, 2, range)).toBe(true);
+    expect(isCellInSelection(3, 2, range)).toBe(false);
+  });
+
+  test('accepts every cell on fully covered middle rows', () => {
+    expect(isCellInSelection(0, 3, range)).toBe(true);
+    expect(isCellInSelection(40, 3, range)).toBe(true);
+  });
+
+  test('accepts cells on the end row up to the end column', () => {
+    expect(isCellInSelection(7, 4, range)).toBe(true);
+    expect(isCellInSelection(0, 4, range)).toBe(true);
+    expect(isCellInSelection(8, 4, range)).toBe(false);
+  });
+
+  test('rejects rows outside the range and single-cell selections', () => {
+    expect(isCellInSelection(10, 1, range)).toBe(false);
+    expect(isCellInSelection(10, 5, range)).toBe(false);
+
+    const single = { start: { x: 5, y: 0 }, end: { x: 5, y: 0 } };
+    expect(isCellInSelection(5, 0, single)).toBe(true);
+    expect(isCellInSelection(4, 0, single)).toBe(false);
+    expect(isCellInSelection(6, 0, single)).toBe(false);
   });
 });
 

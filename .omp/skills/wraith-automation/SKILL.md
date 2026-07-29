@@ -50,9 +50,8 @@ const state = await page.evaluate(() => {
   const app = document.getElementById('app');
   return {
     mobileControls: app.dataset.mobileControls,   // expect 'enabled'
-    mobileMode: app.dataset.mobileMode,           // expect 'dot' by default
-    triggerDisplay: getComputedStyle(document.getElementById('mobile-key-trigger')).display, // 'flex' in dot
-    barDisplay: getComputedStyle(document.getElementById('mobile-key-bar')).display,         // 'none' in dot
+    barDisplay: getComputedStyle(document.getElementById('mobile-key-bar')).display,  // 'flex' — the bar is always visible
+    extraHidden: document.getElementById('mobile-key-row-extra').hidden,              // true — row 2 starts collapsed
   };
 });
 display(state);
@@ -63,43 +62,51 @@ return state;
 
 ## 3. Drive the UI and assert
 
-Click real buttons with `page.click(selector)` (it fires `pointerdown` + `click`, which the controllers listen to), then read state with `page.evaluate`. Worked example — the dot ⇄ bar cycle:
+Click real buttons with `page.click(selector)` (it fires `pointerdown` + `click`, which the controllers listen to), then read state with `page.evaluate`. Worked example — key bar structure and the extra-row toggle:
 
 ```js
 const delay = (ms) => new Promise(r => setTimeout(r, ms));
 const read = () => page.evaluate(() => {
   const app = document.getElementById('app');
-  const bar = document.getElementById('mobile-key-bar');
-  const firstKey = bar.querySelector('.mk');
+  const strip = document.getElementById('mobile-key-strip');
+  const firstKey = strip.querySelector('.mk');
+  const stripRect = strip.getBoundingClientRect();
   return {
-    mobileMode: app.dataset.mobileMode,
-    triggerDisplay: getComputedStyle(document.getElementById('mobile-key-trigger')).display,
-    barDisplay: getComputedStyle(bar).display,
-    buttonTexts: Array.from(bar.querySelectorAll('button')).map(b => b.textContent.trim()),
-    keyMinHeight: getComputedStyle(firstKey).minHeight,
+    mobileControls: app.dataset.mobileControls,
+    extraVisible: !document.getElementById('mobile-key-row-extra').hidden,
+    stripKeys: Array.from(strip.querySelectorAll('button')).map(b => b.textContent.trim() || b.getAttribute('aria-label')),
+    fullyVisible: Array.from(strip.querySelectorAll('button')).filter(b => {
+      const r = b.getBoundingClientRect();
+      return r.right <= stripRect.right + 1;
+    }).map(b => b.textContent.trim() || b.getAttribute('aria-label')),
+    kbdPinned: document.getElementById('mobile-key-utility').contains(document.getElementById('mobile-keyboard-toggle')),
+    keyHeight: getComputedStyle(firstKey).height,
     keyFontSize: getComputedStyle(firstKey).fontSize,
-    keyFlexBasis: getComputedStyle(firstKey).flexBasis,
   };
 });
 
-await page.click('#mobile-key-trigger');        // dot -> bar
+const collapsed = await read();                    // extraVisible false; Esc/Tab/Ctrl/arrows fullyVisible
+await page.click('#mobile-more-toggle');          // open extra row (Home/End/PgUp/PgDn/Paste/Fullscreen)
 await delay(150);
-const openBar = await read();                    // mobileMode 'bar', barDisplay 'flex'
-
-await page.click('#mobile-dismiss-button');     // bar -> dot
+const open = await read();                         // extraVisible true
+await page.click('#mobile-more-toggle');          // close it again
 await delay(150);
-const closed = await read();                     // mobileMode 'dot', barDisplay 'none'
+const closedAgain = await read();
 
-display({ openBar, closed });
-return { openBar, closed };
+display({ collapsed, open, closedAgain });
+return { collapsed, open, closedAgain };
 ```
 
 Key selectors / hooks in the app:
-- `#mobile-key-trigger` — the dot/pie (tap to open the bar).
-- `#mobile-dismiss-button` — the ✕ on the bar (collapse to dot).
-- `#app[data-mobile-mode]` — `'dot'` | `'bar'`.
+- `#mobile-key-strip` — scrollable row-1 keys (`Esc Tab Ctrl ← ↑ ↓ → Alt Shift ⋯`).
+- `#mobile-key-utility` — pinned trailing cluster; holds only `#mobile-keyboard-toggle` (⌨).
+- `#mobile-key-row-extra` — collapsible row 2 (`hidden` attribute driven).
+- `#mobile-more-toggle` — the ⋯ chevron; `aria-pressed` reflects row-2 state.
 - `#app[data-mobile-controls]` — `'enabled'` | `'hidden'`.
-- `.mk` — every key button; assert `min-height`/`font-size`/`flex-basis` for sizing.
+- `#app[data-mobile-keyboard]` — `'true'` while `#mobile-input` holds focus (OS keyboard open).
+- `.mk` — every key button; assert `height`/`font-size` for sizing.
+
+Focus contract to assert after any bar edit: with the keyboard open (`#mobile-keyboard-toggle` clicked, `document.activeElement.id === 'mobile-input'`), tapping **every** bar button must leave `activeElement` on `#mobile-input` — only the ⌨ toggle itself may move focus.
 
 ## 4. Simulate the soft keyboard (geometry checks)
 

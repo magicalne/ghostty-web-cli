@@ -79,15 +79,26 @@ touchstart (1 finger)
 │   │   ├── YES → send \x1b[<0;col;rowM  (left press at anchor)
 │   │   └── NO  → synthesize mousedown → selection mode
 │   │            + on touchmove → synthesize mousemove (extend)
-│   │            + on touchend → mouseup → clipboard.copy()
+│   │            + on touchend → mouseup (copy-on-select suppressed;
+│   │              copying happens only via the explicit Copy button)
 │   │
 │
 └── touchend < 500ms & < 10px → TAP
     ├── hasMouseTracking()?
     │   ├── YES → send press + release: \x1b[<0;col;rowM \x1b[<0;col;rowm
-    │   └── NO  → synthesize mousedown + mouseup + click on canvas
-    │           (focus terminal, enable link clicks)
+    │   └── NO  → selection active?
+    │           ├── tap INSIDE selection  → show Copy button above the tap
+    │           ├── tap OUTSIDE selection → clearSelection(), nothing else
+    │           └── no selection → synthesize mousedown + mouseup + click
+    │               (focus terminal, enable link clicks)
 ```
+
+The Copy button is the single explicit copy action: it appears only on a tap
+inside an existing selection (hit-tested via `terminal.getSelectionPosition()`
+mapped through `getViewportY()`), copies + clears on tap, and hides on any
+other gesture. When mobile controls are enabled (`#app[data-mobile-controls]`),
+touchend does **not** call `terminal.focus()` — the hidden mobile input keeps
+focus so the OS keyboard stays open.
 
 ### Scroll handling (touch drag, no mouse tracking)
 

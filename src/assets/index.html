@@ -18,10 +18,7 @@
       id="app"
       data-mobile-controls="hidden"
       data-mobile-orientation="portrait"
-      data-mobile-mode="dot"
-      data-mobile-fallback="false"
       data-mobile-fullscreen="false"
-      data-mobile-layer="alpha"
     >
       <nav id="tab-bar" aria-label="Tab bar">
         <button id="tab-menu-button" type="button" aria-label="Open tab menu" aria-expanded="false" aria-controls="tab-drawer">☰</button>
@@ -45,32 +42,40 @@
         </div>
       </section>
       <section id="mobile-controls" hidden aria-label="Terminal key bar">
-        <button type="button" id="mobile-key-trigger" aria-label="Open key bar">◉</button>
         <div id="mobile-key-bar" role="toolbar" aria-label="Special keys">
-          <div class="mk-page" id="mobile-key-page-primary">
-            <button type="button" class="mk mk--modifier" data-modifier="ctrl" aria-pressed="false">Ctrl</button>
-            <button type="button" class="mk mk--modifier" data-modifier="alt" aria-pressed="false">Alt</button>
-            <button type="button" class="mk mk--modifier" data-modifier="shift" aria-pressed="false">Shift</button>
+          <div id="mobile-key-strip">
             <button type="button" class="mk" data-action="escape">Esc</button>
             <button type="button" class="mk" data-action="tab">Tab</button>
+            <button type="button" class="mk mk--modifier" data-modifier="ctrl" aria-pressed="false">Ctrl</button>
             <div class="mk-arrows" role="group" aria-label="Arrow keys">
               <button type="button" class="mk" data-action="arrow-left" aria-label="Left">←</button>
               <button type="button" class="mk" data-action="arrow-up" aria-label="Up">↑</button>
               <button type="button" class="mk" data-action="arrow-down" aria-label="Down">↓</button>
               <button type="button" class="mk" data-action="arrow-right" aria-label="Right">→</button>
             </div>
+            <button type="button" class="mk mk--modifier" data-modifier="alt" aria-pressed="false">Alt</button>
+            <button type="button" class="mk mk--modifier" data-modifier="shift" aria-pressed="false">Shift</button>
+            <button type="button" class="mk mk--icon" id="mobile-more-toggle" aria-pressed="false" aria-label="Show more keys">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>
+            </button>
           </div>
-          <div class="mk-page" id="mobile-key-page-more" hidden>
-            <button type="button" class="mk" data-action="home">⤒</button>
-            <button type="button" class="mk" data-action="end">⤓</button>
-            <button type="button" class="mk" data-action="page-up">⇞</button>
-            <button type="button" class="mk" data-action="page-down">⇟</button>
-            <button type="button" class="mk" id="mobile-fullscreen-toggle" aria-pressed="false" aria-label="Enter browser fullscreen">⛶</button>
-            <button type="button" class="mk" id="mobile-keyboard-toggle" aria-pressed="false" aria-label="Toggle system keyboard">⌨</button>
-            <button type="button" class="mk" id="mobile-paste-button" aria-label="Paste from clipboard">📋</button>
+          <div id="mobile-key-utility">
+            <button type="button" class="mk mk--icon" id="mobile-keyboard-toggle" aria-pressed="false" aria-label="Show system keyboard">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+            </button>
           </div>
-          <button type="button" class="mk mk--more" id="mobile-more-toggle" aria-pressed="false" aria-label="Show more keys">⋯</button>
-          <button type="button" class="mk mk--dismiss" id="mobile-dismiss-button" aria-label="Dismiss key bar">✕</button>
+        </div>
+        <div id="mobile-key-row-extra" hidden>
+          <button type="button" class="mk" data-action="home">Home</button>
+          <button type="button" class="mk" data-action="end">End</button>
+          <button type="button" class="mk" data-action="page-up">PgUp</button>
+          <button type="button" class="mk" data-action="page-down">PgDn</button>
+          <button type="button" class="mk mk--icon" id="mobile-paste-button" aria-label="Paste from clipboard">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+          </button>
+          <button type="button" class="mk mk--icon" id="mobile-fullscreen-toggle" aria-pressed="false" aria-label="Enter browser fullscreen">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg>
+          </button>
         </div>
         <div id="mobile-paste-sheet" hidden role="dialog" aria-label="Paste from clipboard">
           <p class="mobile-paste-hint">Long-press the box, then choose Paste.</p>

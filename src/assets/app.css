@@ -6,22 +6,21 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
-  --border-color: #1f2937;
-  --border-strong: #334155;
-  --panel-background: #030712;
-  --panel-background-strong: #111827;
-  --panel-background-soft: #0f172a;
-  --panel-background-muted: #020617;
-  --key-background: #172033;
-  --key-background-active: #1d4ed8;
-  --key-background-locked: #2563eb;
-  --key-background-tmux: #1f2937;
-  --key-background-system: #312e81;
-  --text-color: #e5e7eb;
-  --text-muted: #94a3b8;
-  --accent: #60a5fa;
-  --accent-strong: #93c5fd;
-  --shadow-strong: 0 -12px 32px rgba(2, 6, 23, 0.55);
+  --bg: #000000;
+  --panel: #0a0a0a;
+  --panel-raised: #141414;
+  --panel-soft: #1c1c1c;
+  --border: #242424;
+  --border-strong: #303030;
+  --key-background: #161616;
+  --text: #e8e8e8;
+  --text-muted: #8b8b8b;
+  --accent: #3fcf8e;
+  --accent-strong: #7ce3b3;
+  --accent-ink: #04120b;
+  --accent-tint: rgba(63, 207, 142, 0.16);
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
 }
 
 * {
@@ -33,7 +32,7 @@ body {
   width: 100%;
   height: 100%;
   margin: 0;
-  background: #000;
+  background: var(--bg);
   overflow: hidden;
 }
 
@@ -49,7 +48,7 @@ body {
 }
 
 body {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-family: var(--font-ui);
   overscroll-behavior: none;
 }
 
@@ -70,8 +69,8 @@ textarea {
   width: 100%;
   min-height: 0;
   height: var(--viewport-height, 100dvh);
-  background: #000;
-  color: var(--text-color);
+  background: var(--bg);
+  color: var(--text);
 }
 
 #app:fullscreen {
@@ -80,39 +79,39 @@ textarea {
 }
 
 #app:fullscreen::backdrop {
-  background: #000;
+  background: var(--bg);
 }
 
 #terminal-shell {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  background: #000;
+  background: var(--bg);
 }
 
 #tab-bar {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
   flex: 0 0 auto;
-  height: 2.2rem;
-  padding: 0 0.35rem;
-  background: var(--panel-background);
-  border-bottom: 1px solid var(--border-color);
+  height: 36px;
+  padding: 0 6px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
   z-index: 10;
 }
 
 #tab-menu-button,
 #tab-add-button {
   flex: 0 0 auto;
-  width: 2rem;
-  height: 1.8rem;
+  width: 28px;
+  height: 28px;
   border: none;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 1rem;
+  font-size: 15px;
   line-height: 1;
   display: flex;
   align-items: center;
@@ -121,8 +120,8 @@ textarea {
 
 #tab-menu-button:hover,
 #tab-add-button:hover {
-  background: var(--panel-background-soft);
-  color: var(--text-color);
+  background: var(--panel-soft);
+  color: var(--text);
 }
 
 #tab-strip {
@@ -137,14 +136,14 @@ textarea {
 #tab-strip-prev,
 #tab-strip-next {
   flex: 0 0 auto;
-  width: 1.4rem;
-  height: 1.6rem;
+  width: 20px;
+  height: 24px;
   border: none;
-  border-radius: 3px;
-  background: var(--panel-background-soft);
+  border-radius: 4px;
+  background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 0.9rem;
+  font-size: 13px;
   line-height: 1;
   display: flex;
   align-items: center;
@@ -153,8 +152,8 @@ textarea {
 
 #tab-strip-prev:hover,
 #tab-strip-next:hover {
-  background: var(--border-strong);
-  color: var(--text-color);
+  background: var(--panel-soft);
+  color: var(--text);
 }
 
 #tab-strip-viewport {
@@ -168,7 +167,7 @@ textarea {
   list-style: none;
   margin: 0;
   padding: 0;
-  gap: 0;
+  gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -182,12 +181,12 @@ textarea {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  padding: 0.25rem 0.6rem;
-  font-size: 0.82rem;
-  font-family: inherit;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-family: var(--font-ui);
   cursor: pointer;
   white-space: nowrap;
-  border-radius: 4px;
+  border-radius: 6px;
   max-width: 12rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -195,19 +194,19 @@ textarea {
 }
 
 .tab-strip-item:hover {
-  background: var(--panel-background-soft);
-  color: var(--text-color);
+  background: var(--panel-raised);
+  color: var(--text);
 }
 
 .tab-strip-item[data-active='true'] {
-  background: var(--key-background);
-  color: var(--text-color);
+  background: var(--panel-soft);
+  color: var(--text);
 }
 
 #terminal-panes {
   width: 100%;
   height: 100%;
-  background: #000;
+  background: var(--bg);
   overflow: hidden;
   position: relative;
 }
@@ -235,27 +234,30 @@ textarea {
 .terminal-copy-button {
   position: fixed;
   z-index: 50;
-  padding: 0.5rem 1rem;
+  padding: 8px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 0.5rem;
-  background: var(--panel-background-strong);
-  color: var(--text-color);
-  font: inherit;
-  font-size: 0.95rem;
-  box-shadow: var(--shadow-strong);
+  border-radius: 6px;
+  background: var(--panel-raised);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
 
 .terminal-copy-button:active {
-  background: var(--key-background-active);
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  color: var(--accent-strong);
 }
 
 #tab-drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.5);
   z-index: 20;
 }
 
@@ -266,22 +268,23 @@ textarea {
   bottom: 0;
   width: 14rem;
   max-width: 80vw;
-  background: var(--panel-background);
-  border-right: 1px solid var(--border-color);
+  background: var(--panel);
+  border-right: 1px solid var(--border);
   z-index: 21;
   display: flex;
   flex-direction: column;
-  padding: 0.5rem 0;
+  padding: 6px 0;
   overflow-y: auto;
 }
 
 #tab-drawer-heading {
-  font-size: 0.8rem;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--text-muted);
-  padding: 0 0.7rem 0.5rem;
+  padding: 4px 12px 8px;
   margin: 0;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
 }
 
 #tab-drawer-list,
@@ -294,13 +297,13 @@ textarea {
 .tab-drawer-item {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.45rem 0.7rem;
+  gap: 6px;
+  padding: 8px 12px;
   border: none;
   background: transparent;
-  color: var(--text-color);
-  font-size: 0.85rem;
-  font-family: inherit;
+  color: var(--text);
+  font-size: 13px;
+  font-family: var(--font-ui);
   cursor: pointer;
   width: 100%;
   text-align: left;
@@ -310,11 +313,11 @@ textarea {
 }
 
 .tab-drawer-item:hover {
-  background: var(--panel-background-soft);
+  background: var(--panel-raised);
 }
 
 .tab-drawer-item[data-active='true'] {
-  background: var(--key-background);
+  background: var(--panel-soft);
 }
 
 .tab-drawer-label {
@@ -325,13 +328,13 @@ textarea {
 
 .tab-drawer-close {
   flex: 0 0 auto;
-  width: 1.4rem;
-  height: 1.4rem;
+  width: 20px;
+  height: 20px;
   border: none;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 0.9rem;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
   display: flex;
@@ -342,26 +345,28 @@ textarea {
 
 .tab-drawer-close:hover {
   background: var(--border-strong);
-  color: var(--text-color);
+  color: var(--text);
 }
 
 #tab-mobile-sheet {
   position: absolute;
   inset: 0;
-  background: var(--panel-background);
+  background: var(--panel);
   z-index: 21;
   display: flex;
   flex-direction: column;
-  padding: 0.5rem 0;
+  padding: 6px 0;
   overflow-y: auto;
 }
 
 #tab-mobile-sheet-heading {
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  padding: 0 0.7rem 0.5rem;
-  margin: 0;
+  font-size: 11px;
   font-weight: 600;
+  color: var(--text-muted);
+  padding: 4px 12px 8px;
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 #app[data-mobile-controls='enabled'] #tab-drawer,
@@ -369,82 +374,71 @@ textarea {
   display: none !important;
 }
 
+/* The key bar is an in-flow strip at the bottom of #app: the terminal resizes
+   around it, so it never covers content. Row 1 scrolls horizontally if the
+   keys overflow; the utility cluster stays pinned at the trailing edge. */
 #mobile-controls {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.4rem max(0.5rem, var(--safe-right)) calc(0.45rem + var(--safe-bottom)) max(0.5rem, var(--safe-left));
-  background: var(--panel-background-muted);
-  border-top: 1px solid var(--border-color);
+  gap: 6px;
+  padding: 6px max(8px, var(--safe-right)) calc(6px + var(--safe-bottom)) max(8px, var(--safe-left));
+  background: var(--panel);
+  border-top: 1px solid var(--border);
 }
 
 #mobile-key-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: stretch;
-  gap: 0.35rem;
+  gap: 6px;
 }
 
-/* Dot/pie trigger: the collapsed resting state (data-mobile-mode='dot').
-   Floats above the safe area at the bottom-right; the key bar stays hidden
-   until the user taps the trigger open. */
-#mobile-key-trigger {
-  position: absolute;
-  right: max(0.75rem, var(--safe-right));
-  bottom: calc(0.5rem + var(--safe-bottom));
-  z-index: 31;
-  width: 2.5rem;
-  height: 2.5rem;
+#mobile-key-strip {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 93%, transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 93%, transparent);
+}
+
+#mobile-key-strip::-webkit-scrollbar {
   display: none;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  background: var(--panel-background-strong);
-  color: var(--text-color);
-  font-size: 1.15rem;
-  box-shadow: var(--shadow-strong);
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-  user-select: none;
 }
 
-#mobile-key-trigger:active {
-  background: var(--key-background-active);
+#mobile-key-utility {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
 }
 
-/* In dot mode the controls strip is invisible (transparent, zero padding);
-   only the floating trigger shows. The bar is restored in bar mode. */
-#app[data-mobile-mode='dot'] #mobile-controls {
-  background: transparent;
-  border-top: none;
-  padding: 0;
+#mobile-key-row-extra {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
 }
 
-#app[data-mobile-mode='dot'] #mobile-key-trigger {
-  display: inline-flex;
-}
-
-#app[data-mobile-mode='dot'] #mobile-key-bar {
-  display: none;
+#mobile-key-row-extra .mk {
+  flex: 1 1 0;
 }
 
 .mk {
-  flex: 1 1 2.6rem;
-  min-width: 0;
-  min-height: 2.1rem;
-  padding: 0 0.3rem;
+  flex: 0 0 auto;
+  min-width: 40px;
+  height: 38px;
+  padding: 0 7px;
   border: 1px solid var(--border-strong);
-  border-radius: 0.45rem;
+  border-radius: 6px;
   background: var(--key-background);
-  color: var(--text-color);
-  font: inherit;
-  font-size: 0.82rem;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -454,10 +448,26 @@ textarea {
   user-select: none;
 }
 
+.mk-arrows .mk {
+  width: 38px;
+  min-width: 0;
+  padding: 0;
+}
+
+.mk--icon {
+  width: 42px;
+  padding: 0;
+}
+
+.mk--icon svg {
+  display: block;
+}
+
 .mk:active,
 .mk[data-pressed='true'] {
-  background: var(--key-background-active);
+  background: var(--accent-tint);
   border-color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .mk:focus-visible {
@@ -466,41 +476,36 @@ textarea {
 }
 
 .mk--modifier[data-mode='armed'] {
+  background: var(--accent-tint);
   border-color: var(--accent);
   color: var(--accent-strong);
 }
 
 .mk--modifier[data-mode='locked'] {
-  background: var(--key-background-locked);
+  background: var(--accent);
   border-color: var(--accent);
-  color: #eff6ff;
+  color: var(--accent-ink);
 }
 
-/* Arrow keys join the bar's flex wrap as individual items (kept as a group
-   for accessibility, flattened for layout). */
+/* Arrow keys are grouped for accessibility but join the strip's flex layout
+   as individual items so the row stays a single flat sequence. */
 .mk-arrows {
   display: contents;
 }
 
-#mobile-more-toggle[aria-pressed='true'] {
-  background: var(--key-background-active);
-  border-color: var(--accent);
+#mobile-more-toggle svg {
+  transition: transform 120ms ease;
 }
 
-/* Each page's keys join the bar's flex wrap; only the active page contributes
-   its keys (the hidden page is removed from layout entirely). */
-.mk-page {
-  display: contents;
-}
-
-.mk-page[hidden] {
-  display: none;
+#mobile-more-toggle[aria-pressed='true'] svg {
+  transform: rotate(180deg);
 }
 
 #mobile-keyboard-toggle[aria-pressed='true'],
 #mobile-fullscreen-toggle[aria-pressed='true'] {
-  background: var(--key-background-active);
+  background: var(--accent-tint);
   border-color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .mobile-native-input {
@@ -515,18 +520,17 @@ textarea {
 #mobile-paste-sheet {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  margin-bottom: 0.35rem;
-  padding: 0.6rem;
-  background: var(--panel-background-strong);
+  gap: 6px;
+  padding: 10px;
+  background: var(--panel-raised);
   border: 1px solid var(--border-strong);
-  border-radius: 0.6rem;
+  border-radius: 8px;
 }
 
 .mobile-paste-hint {
   margin: 0;
-  font-size: 0.82rem;
-  line-height: 1.35;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--text-muted);
 }
 
@@ -534,12 +538,13 @@ textarea {
   width: 100%;
   min-height: 3rem;
   resize: none;
-  padding: 0.5rem;
-  border: 1px solid var(--border-color);
-  border-radius: 0.4rem;
-  background: var(--panel-background);
-  color: var(--text-color);
-  font: inherit;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
 }
 
 #mobile-paste-close {
@@ -557,4 +562,3 @@ textarea {
   white-space: nowrap;
   border: 0;
 }
-

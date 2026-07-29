@@ -374,6 +374,29 @@ export function encodeSgrMouse(button: number, col: number, row: number, release
   return `\x1b[<${button};${col};${row}${release ? 'm' : 'M'}`;
 }
 
+export interface SelectionCellRange {
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+}
+
+/**
+ * Row-major hit test for a 0-based buffer cell against an ordered selection
+ * range (inclusive of both ends, matching the rendered highlight).
+ */
+export function isCellInSelection(col: number, row: number, range: SelectionCellRange): boolean {
+  const { start, end } = range;
+  if (row < start.y || row > end.y) {
+    return false;
+  }
+  if (row === start.y && col < start.x) {
+    return false;
+  }
+  if (row === end.y && col > end.x) {
+    return false;
+  }
+  return true;
+}
+
 class TouchGestureHandler {
   private readonly canvas: HTMLCanvasElement;
   private readonly terminal: Terminal;
@@ -490,19 +513,52 @@ class TouchGestureHandler {
     } else if (this.inSelectionMode) {
       this.synthesizeSelectionEnd(this.lastX, this.lastY);
     } else if (!this.moved) {
-      if (this.terminal.hasSelection()) {
-        this.showCopyButton();
-      } else {
-        this.synthesizeMouseEvent('mousedown', this.anchorX, this.anchorY);
-        this.synthesizeMouseEvent('mouseup', this.anchorX, this.anchorY);
-        this.synthesizeMouseEvent('click', this.anchorX, this.anchorY);
-      }
+      this.handleTap();
     }
 
-    this.terminal.focus();
+    // Keep focus off the terminal while the mobile key bar owns text input —
+    // stealing focus here would collapse the OS keyboard mid-gesture.
+    if (document.getElementById('app')?.dataset.mobileControls !== 'enabled') {
+      this.terminal.focus();
+    }
 
     this.gestureActive = false;
     this.inSelectionMode = false;
+  }
+
+  /**
+   * Tap with no mouse tracking and no active selection drag. The copy
+   * affordance is deliberately lazy: it appears only when the tap lands
+   * inside an existing selection; a tap anywhere else dismisses the
+   * selection instead of popping the button back up.
+   */
+  private handleTap(): void {
+    if (!this.terminal.hasSelection()) {
+      this.synthesizeMouseEvent('mousedown', this.anchorX, this.anchorY);
+      this.synthesizeMouseEvent('mouseup', this.anchorX, this.anchorY);
+      this.synthesizeMouseEvent('click', this.anchorX, this.anchorY);
+      return;
+    }
+
+    if (this.isPointInSelection(this.anchorX, this.anchorY)) {
+      this.showCopyButton();
+      return;
+    }
+
+    this.terminal.clearSelection();
+  }
+
+  private isPointInSelection(cx: number, cy: number): boolean {
+    const range = this.terminal.getSelectionPosition();
+    if (!range) {
+      return false;
+    }
+
+    const rect = this.canvas.getBoundingClientRect();
+    const { width, height } = this.charSize;
+    const col = Math.floor((cx - rect.left) / width);
+    const row = Math.floor((cy - rect.top) / height) + this.terminal.getViewportY();
+    return isCellInSelection(col, row, range);
   }
 
   private onTouchCancel(_e: TouchEvent): void {
@@ -637,7 +693,7 @@ class TouchGestureHandler {
     button.style.top = `${Math.round(top)}px`;
   }
 
-  private hideCopyButton(): void {
+  hideCopyButton(): void {
     if (this.copyButton !== null) {
       this.copyButton.hidden = true;
     }
@@ -716,6 +772,7 @@ class BrowserTabSession {
       theme: {
         background: TERMINAL_BACKGROUND,
         foreground: TERMINAL_FOREGROUND,
+        selectionBackground: 'rgba(63, 207, 142, 0.32)',
       },
     });
 
@@ -777,6 +834,7 @@ class BrowserTabSession {
 
   deactivate(): void {
     this.pane.hidden = true;
+    this.touchHandler.hideCopyButton();
   }
 
   focus(): void {
@@ -1350,19 +1408,15 @@ class MobileInputController {
   private fitAddon: FitAddon;
   private sendData: (data: string) => void;
   private readonly controls: HTMLElement;
-  private readonly keyBar: HTMLElement;
   private readonly moreToggle: HTMLButtonElement;
-  private readonly primaryPage: HTMLElement;
-  private readonly morePage: HTMLElement;
-  private morePageActive = false;
+  private readonly extraRow: HTMLElement;
+  private extraRowVisible = false;
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly keyboardToggle: HTMLButtonElement;
   private readonly pasteButton: HTMLButtonElement;
   private readonly pasteSheet: HTMLElement;
   private readonly pasteField: HTMLTextAreaElement;
   private readonly pasteClose: HTMLButtonElement;
-  private readonly mobileKeyTrigger: HTMLButtonElement;
-  private readonly dismissButton: HTMLButtonElement;
   private readonly modifierButtons: Record<ModifierName, HTMLButtonElement>;
   private readonly input: HTMLTextAreaElement;
   private readonly abortController = new AbortController();
@@ -1370,7 +1424,6 @@ class MobileInputController {
   private enabled = false;
   private orientation: Orientation;
   private keyboardOpen = false;
-  private mode: 'dot' | 'bar' = 'dot';
   private modifierState: ModifierState = { ...DEFAULT_MODIFIER_STATE };
   private maxViewportHeight = getViewportHeight();
   private composing = false;
@@ -1388,18 +1441,14 @@ class MobileInputController {
     this.fitAddon = options.fitAddon;
     this.sendData = options.sendData;
     this.controls = requireElement('mobile-controls');
-    this.keyBar = requireElement('mobile-key-bar');
     this.moreToggle = requireButtonElement(document, '#mobile-more-toggle');
-    this.primaryPage = requireElement('mobile-key-page-primary');
-    this.morePage = requireElement('mobile-key-page-more');
+    this.extraRow = requireElement('mobile-key-row-extra');
     this.fullscreenButton = requireButtonElement(document, '#mobile-fullscreen-toggle');
     this.keyboardToggle = requireButtonElement(document, '#mobile-keyboard-toggle');
     this.pasteButton = requireButtonElement(document, '#mobile-paste-button');
     this.pasteSheet = requireElement('mobile-paste-sheet');
     this.pasteField = requireTextAreaElement('mobile-paste-field');
     this.pasteClose = requireButtonElement(document, '#mobile-paste-close');
-    this.mobileKeyTrigger = requireButtonElement(document, '#mobile-key-trigger');
-    this.dismissButton = requireButtonElement(document, '#mobile-dismiss-button');
     this.modifierButtons = {
       ctrl: requireButtonElement(document, '[data-modifier="ctrl"]'),
       alt: requireButtonElement(document, '[data-modifier="alt"]'),
@@ -1414,16 +1463,16 @@ class MobileInputController {
 
   initialize(): void {
     const signal = this.abortController.signal;
-    this.keyBar.addEventListener('click', this.handleBarClick, { signal });
-    this.keyBar.addEventListener('pointerdown', this.handleBarPointerDown, { signal });
+    this.controls.addEventListener('pointerdown', this.handleControlsPointerDown, { signal });
+    this.controls.addEventListener('mousedown', this.handleControlsMouseDown, { signal });
+    this.controls.addEventListener('click', this.handleBarClick, { signal });
+    this.controls.addEventListener('pointerdown', this.handleBarPointerDown, { signal });
     this.moreToggle.addEventListener('click', this.handleMoreToggleClick, { signal });
     this.fullscreenButton.addEventListener('click', this.handleFullscreenClick, { signal });
     this.keyboardToggle.addEventListener('click', this.handleKeyboardToggleClick, { signal });
     this.pasteButton.addEventListener('click', this.handlePasteClick, { signal });
     this.pasteField.addEventListener('paste', this.handlePasteFieldPaste, { signal });
     this.pasteClose.addEventListener('click', this.handlePasteCloseClick, { signal });
-    this.mobileKeyTrigger.addEventListener('click', this.handleTriggerClick, { signal });
-    this.dismissButton.addEventListener('click', this.handleDismissClick, { signal });
     this.input.addEventListener('beforeinput', this.handleBeforeInput, { signal });
     this.input.addEventListener('input', this.handleInput, { signal });
     this.input.addEventListener('keydown', this.handleKeyDown, { signal });
@@ -1462,6 +1511,32 @@ class MobileInputController {
     this.sendData = options.sendData;
     this.scheduleFit();
   }
+
+  /**
+   * Focus contract: no button inside the mobile controls may ever take focus.
+   * Canceling pointerdown (and mousedown for parity) keeps focus on the hidden
+   * input, so the OS keyboard never collapses as a side effect of using the bar.
+   * The keyboard is toggled exclusively by the dedicated keyboard button.
+   */
+  private readonly handleControlsPointerDown = (event: PointerEvent): void => {
+    if (!this.enabled) {
+      return;
+    }
+
+    if (getButtonTarget(event.target)) {
+      event.preventDefault();
+    }
+  };
+
+  private readonly handleControlsMouseDown = (event: MouseEvent): void => {
+    if (!this.enabled) {
+      return;
+    }
+
+    if (getButtonTarget(event.target)) {
+      event.preventDefault();
+    }
+  };
 
   private readonly handleBarPointerDown = (event: PointerEvent): void => {
     if (!this.enabled) {
@@ -1518,7 +1593,7 @@ class MobileInputController {
     }
 
     event.preventDefault();
-    this.setMorePageActive(!this.morePageActive);
+    this.setExtraRowVisible(!this.extraRowVisible);
   };
 
   private readonly handleFullscreenClick = (event: MouseEvent): void => {
@@ -1538,27 +1613,6 @@ class MobileInputController {
 
     event.preventDefault();
     this.toggleKeyboard();
-  };
-
-  private readonly handleTriggerClick = (event: MouseEvent): void => {
-    if (!this.enabled) {
-      return;
-    }
-
-    event.preventDefault();
-    this.mode = 'bar';
-    this.render();
-  };
-
-  private readonly handleDismissClick = (event: MouseEvent): void => {
-    if (!this.enabled) {
-      return;
-    }
-
-    event.preventDefault();
-    this.mode = 'dot';
-    this.setMorePageActive(false);
-    this.render();
   };
 
   private readonly handleInputFocus = (): void => {
@@ -1759,11 +1813,10 @@ class MobileInputController {
 
     if (!this.enabled) {
       this.stopRepeat();
-      this.setMorePageActive(false);
+      this.setExtraRowVisible(false);
       this.input.blur();
       this.keyboardOpen = false;
       this.clearInput();
-      this.mode = 'dot';
     }
 
     if (!this.enabled && this.fullscreenActive) {
@@ -1837,12 +1890,12 @@ class MobileInputController {
     this.focusInput();
   }
 
-  private setMorePageActive(active: boolean): void {
-    this.morePageActive = active;
-    this.primaryPage.hidden = active;
-    this.morePage.hidden = !active;
-    this.moreToggle.setAttribute('aria-pressed', active ? 'true' : 'false');
-    this.moreToggle.setAttribute('aria-label', active ? 'Return to primary keys' : 'Show more keys');
+  private setExtraRowVisible(visible: boolean): void {
+    this.extraRowVisible = visible;
+    this.extraRow.hidden = !visible;
+    this.moreToggle.setAttribute('aria-pressed', visible ? 'true' : 'false');
+    this.moreToggle.setAttribute('aria-label', visible ? 'Hide extra keys' : 'Show more keys');
+    this.scheduleFit();
   }
 
   private focusInput(): void {
@@ -1858,17 +1911,10 @@ class MobileInputController {
     this.appRoot.dataset.mobileOrientation = this.orientation;
     this.appRoot.dataset.mobileKeyboard = String(this.keyboardOpen);
     this.appRoot.dataset.mobileFullscreen = String(this.fullscreenActive);
-    if (this.enabled) {
-      this.appRoot.dataset.mobileMode = this.mode;
-    } else {
-      delete this.appRoot.dataset.mobileMode;
-    }
-    delete this.appRoot.dataset.mobileFallback;
-    delete this.appRoot.dataset.mobileLayer;
 
     this.controls.hidden = !this.enabled;
     if (!this.enabled) {
-      this.setMorePageActive(false);
+      this.setExtraRowVisible(false);
       this.hidePasteSheet();
     }
 
@@ -1882,7 +1928,6 @@ class MobileInputController {
       const button = this.modifierButtons[modifier];
       const mode = this.modifierState[modifier];
       button.dataset.mode = mode;
-      button.textContent = formatModifierText(modifier, mode);
       button.setAttribute('aria-pressed', mode === 'off' ? 'false' : 'true');
       button.setAttribute('aria-label', formatModifierLabel(modifier, mode));
     }
@@ -1893,7 +1938,6 @@ class MobileInputController {
 
     this.fullscreenButton.hidden = !showFullscreenToggle;
     this.fullscreenButton.setAttribute('aria-pressed', this.fullscreenActive ? 'true' : 'false');
-    this.fullscreenButton.textContent = '⛶';
     this.fullscreenButton.setAttribute(
       'aria-label',
       this.fullscreenActive ? 'Exit browser fullscreen' : 'Enter browser fullscreen',
@@ -2162,18 +2206,6 @@ function getViewportHeight(): number {
 
 function getViewportWidth(): number {
   return window.visualViewport?.width ?? window.innerWidth;
-}
-
-function formatModifierText(modifier: ModifierName, mode: ModifierMode): string {
-  const baseLabel = modifier === 'ctrl' ? 'Ctrl' : modifier === 'alt' ? 'Alt' : '⇧';
-  switch (mode) {
-    case 'off':
-      return baseLabel;
-    case 'armed':
-      return `${baseLabel}•`;
-    case 'locked':
-      return `${baseLabel}⇪`;
-  }
 }
 
 function formatModifierLabel(modifier: ModifierName, mode: ModifierMode): string {
