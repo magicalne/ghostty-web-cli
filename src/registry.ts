@@ -42,11 +42,16 @@ export interface SessionRecord<TSocketData = unknown> {
   controlSockets: Set<Bun.ServerWebSocket<TSocketData>>;
   lastAttachedAt: number;
   disposed: boolean;
+  /** True once a data socket has attached; a later attach is a reconnect. */
+  hadDataSocket: boolean;
 }
 
 export interface SessionAttachResult<TSocketData = unknown> {
   record: SessionRecord<TSocketData>;
   replay: string;
+  /** True when this data attach follows an earlier one (replay alone cannot
+      reconstruct full-screen app state — callers should force a redraw). */
+  reattach: boolean;
 }
 
 export function isValidSessionId(id: string): boolean {
@@ -163,6 +168,7 @@ export class SessionRegistry<TSocketData = unknown> {
       controlSockets: new Set(),
       lastAttachedAt: Date.now(),
       disposed: false,
+      hadDataSocket: false,
     };
     session.onData((data) => {
       ringBuffer.write(data);
@@ -199,12 +205,15 @@ export class SessionRegistry<TSocketData = unknown> {
     record.metadata.lastAttachedAt = new Date().toISOString();
 
     let replay = '';
+    let reattach = false;
     if (role === 'data') {
+      reattach = record.hadDataSocket;
+      record.hadDataSocket = true;
       replay = record.outputBuffer.read();
       record.outputBuffer.clear();
     }
 
-    return { record, replay };
+    return { record, replay, reattach };
   }
 
   detach(ws: Bun.ServerWebSocket<TSocketData>): void {

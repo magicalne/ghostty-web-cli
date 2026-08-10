@@ -235,6 +235,39 @@ describe('startServer', () => {
     }
   });
 
+  test('forces a SIGWINCH redraw when a data socket reattaches', async () => {
+    // A replayed byte tail cannot rebuild a full-screen app's frame, so a
+    // reattach must nudge the PTY size to make the foreground app repaint.
+    const trapScript = [
+      'trap \'echo WINCH_FIRED\' WINCH',
+      'printf "READY\\n"',
+      'while true; do sleep 1; done',
+    ].join('\n');
+
+    const server = await startFixtureServer({
+      file: shell,
+      args: ['-lc', trapScript],
+      display: '/bin/sh -lc',
+    });
+
+    try {
+      const baseWsUrl = server.url.replace('http', 'ws');
+      const first = await SessionClient.open(baseWsUrl);
+      await first.waitFor((buf) => buf.includes('READY'));
+      const sessionId = first.id;
+      first.close();
+
+      const second = await SessionClient.open(baseWsUrl, { id: sessionId });
+      const output = await second.waitFor((buf) => buf.includes('WINCH_FIRED'));
+      second.close();
+
+      expect(second.id).toBe(sessionId);
+      expect(output).toContain('WINCH_FIRED');
+    } finally {
+      await server.stop();
+    }
+  });
+
   test('reclaims idle sessions after the GC timeout', async () => {
     const server = await startFixtureServer(
       {

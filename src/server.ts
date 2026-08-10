@@ -155,6 +155,10 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
         if (attached.replay.length > 0) {
           ws.sendText(attached.replay);
         }
+        if (attached.reattach) {
+          console.error(`[dbg] reattach id=${attached.record.id.slice(0, 8)} meta=${attached.record.metadata.cols}x${attached.record.metadata.rows}`);
+          forceFullRedraw(attached.record);
+        }
       },
       message(ws, message) {
         if (ws.data.role === 'control') {
@@ -164,7 +168,10 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
           }
           const resize = parseResizeMessage(decodeMessage(message));
           if (resize) {
+            console.error(`[dbg] resize id=${record.id.slice(0, 8)} ${resize.cols}x${resize.rows} (was ${record.metadata.cols}x${record.metadata.rows})`);
             record.session.resize(resize.cols, resize.rows);
+            record.metadata.cols = resize.cols;
+            record.metadata.rows = resize.rows;
           }
           return;
         }
@@ -193,6 +200,23 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       await server.stop(true);
     },
   };
+}
+
+// A replayed byte-stream tail cannot reconstruct a full-screen app's frame
+// (tmux, vim and friends repaint with absolute cursor writes, and the ring
+// buffer only holds the most recent 64 KB). Nudge the PTY one row taller and
+// back so the foreground app sees a real SIGWINCH and repaints in full. The
+// restore is deferred: back-to-back ioctls would coalesce into no net change.
+const REDRAW_RESTORE_DELAY_MS = 100;
+
+function forceFullRedraw(record: SessionRecord<SocketData>): void {
+  const { cols, rows } = record.metadata;
+  record.session.resize(cols, rows + 1);
+  setTimeout(() => {
+    if (!record.disposed) {
+      record.session.resize(record.metadata.cols, record.metadata.rows);
+    }
+  }, REDRAW_RESTORE_DELAY_MS);
 }
 
 function wireSessionForwarding(record: SessionRecord<SocketData>): void {
