@@ -1488,6 +1488,7 @@ class MobileInputController {
     document.addEventListener('fullscreenchange', this.handleFullscreenChange, { signal });
     document.addEventListener('fullscreenerror', this.handleFullscreenError, { signal });
     document.addEventListener('visibilitychange', this.handleVisibilityChange, { signal });
+    window.addEventListener('pageshow', this.handleViewportChange, { signal });
     window.visualViewport?.addEventListener('resize', this.handleViewportChange, { signal });
     window.visualViewport?.addEventListener('scroll', this.handleViewportChange, { signal });
 
@@ -1621,7 +1622,9 @@ class MobileInputController {
     }
 
     this.keyboardOpen = true;
-    this.render();
+    this.handleViewportChange();
+    window.setTimeout(this.handleViewportChange, 100);
+    window.setTimeout(this.handleViewportChange, 350);
   };
 
   private readonly handleInputBlur = (): void => {
@@ -1631,7 +1634,12 @@ class MobileInputController {
     }
 
     this.keyboardOpen = false;
-    this.render();
+    // Keyboard-dismiss viewport events arrive late or not at all on some
+    // mobile browsers; re-measure now and after the animation settles so
+    // --viewport-height does not stay stuck at the keyboard-open size.
+    this.handleViewportChange();
+    window.setTimeout(this.handleViewportChange, 100);
+    window.setTimeout(this.handleViewportChange, 350);
   };
 
   private readonly handleFullscreenChange = (): void => {
@@ -1801,6 +1809,14 @@ class MobileInputController {
 
     this.maxViewportHeight = viewportState.maxViewportHeight;
     this.appRoot.style.setProperty('--viewport-height', `${Math.round(viewportState.viewportHeight)}px`);
+    // Browsers may pan the visual viewport (or scroll the layout viewport) to
+    // reveal the focused input when the OS keyboard opens, and the pan can
+    // outlive the keyboard — leaving black bands and a shifted app. Pin #app
+    // to the visible area and undo any layout scroll.
+    this.appRoot.style.top = `${Math.round(window.visualViewport?.offsetTop ?? 0)}px`;
+    if (window.scrollX !== 0 || window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
     this.syncFullscreenState();
 
     this.enabled = isPhoneSizedTouchDevice({

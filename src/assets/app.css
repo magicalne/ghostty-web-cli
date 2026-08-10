@@ -69,6 +69,7 @@ textarea {
   width: 100%;
   min-height: 0;
   height: var(--viewport-height, 100dvh);
+  padding-top: var(--safe-top);
   background: var(--bg);
   color: var(--text);
 }
@@ -378,6 +379,7 @@ textarea {
    around it, so it never covers content. Row 1 scrolls horizontally if the
    keys overflow; the utility cluster stays pinned at the trailing edge. */
 #mobile-controls {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -508,13 +510,21 @@ textarea {
   color: var(--accent-strong);
 }
 
+/* Keep the native input inside the visible controls area: mobile browsers
+   scroll/zoom the visual viewport to reveal a focused field, and an
+   off-screen field leaves the page panned (black bands) after the keyboard
+   dismisses. 16px minimum font size prevents iOS focus zoom. */
 .mobile-native-input {
-  position: fixed;
-  left: -9999px;
-  top: 0;
+  position: absolute;
+  right: 0;
+  bottom: 0;
   width: 1px;
   height: 1px;
+  padding: 0;
+  border: none;
   opacity: 0;
+  pointer-events: none;
+  font-size: 16px;
 }
 
 #mobile-paste-sheet {
@@ -544,7 +554,7 @@ textarea {
   background: var(--panel);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 16px;
 }
 
 #mobile-paste-close {
